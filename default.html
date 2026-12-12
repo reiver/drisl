@@ -1697,7 +1697,36 @@ sort.Slice(keys, func(i, j int) bool {
 				All nine rules exist to buy one thing, and in ATProto you can see exactly what it bought.
 			</p>
 			<p>
-				Each account's repository is a <strong>Merkle Search Tree</strong> of its records, and the root of that tree is covered by a <strong>commit</strong> — a small DRISL object:
+				Each account's repository is a <strong>Merkle Search Tree</strong> of its records.
+			</p>
+			<p>
+				A <strong>Merkle tree</strong>, you may already know: every node holds the <em>digests</em> of the nodes beneath it, so the single digest at the root covers the entire tree.
+				Change one leaf and the root changes.
+			</p>
+			<p>
+				The <strong>Search</strong> part is what makes it a key/value store you can look things up in.
+				Records are filed under sorted keys, and — here is the clever bit — <mark>a key's <em>depth</em> in the tree is computed from the digest of the key itself.</mark>
+				ATProto hashes the key with SHA-256 and counts the leading zero bits, two at a time.
+			</p>
+			<p>
+				Which means the shape of the tree is decided by <em>which records exist</em>, and by nothing else.
+			</p>
+			<p>
+				Not by what order they were added in.
+				Not by which server built the tree.
+				Not by when.
+				Two people holding the same set of records build the byte-for-byte identical tree, with the byte-for-byte identical root.
+			</p>
+			<p>
+				<mark>Which is the same idea as <abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr>, one level up.</mark>
+				<abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr> makes one record have exactly one encoding.
+				The Merkle Search Tree makes one <em>set</em> of records have exactly one tree.
+			</p>
+			<p>
+				(The Merkle Search Tree is an ATProto structure rather than a <abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr> one, so the details live at <a href="/atproto/mst/">ATProto Merkle Search Tree (<abbr title="Merkle Search Tree">MST</abbr>)</a>.)
+			</p>
+			<p>
+				The root of that tree is covered by a <strong>commit</strong> — a small DRISL object:
 			</p>
 			<figure>
 				<pre><code>
@@ -2010,6 +2039,7 @@ sort.Slice(keys, func(i, j int) bool {
 			<h1>M</h1>
 			<ul>
 				<li><a href="map-key-ordering/">Map Key Ordering</a></li>
+				<li><a href="/atproto/mst/">Merkle Search Tree (<abbr title="Merkle Search Tree">MST</abbr>)</a></li>
 			</ul>
 		</section>
 		<!-- section>
@@ -2083,6 +2113,7 @@ sort.Slice(keys, func(i, j int) bool {
 		<ul>
 			<li><a href="/atproto/">AT-Protocol (<abbr title="AT-Protocol">ATProto</abbr>)</a></li>
 			<li><a href="/atproto/record/">ATProto Record</a></li>
+			<li><a href="/atproto/mst/">ATProto Merkle Search Tree (<abbr title="Merkle Search Tree">MST</abbr>)</a></li>
 			<li><a href="/atproto/lexicon/">ATProto Lexicon</a></li>
 			<li><a href="/atproto/service/pds/">ATProto Personal Data Server (<abbr title="Personal Data Server">PDS</abbr>)</a></li>
 			<li><a href="/json-ld/">JSON-LD</a></li>
