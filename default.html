@@ -1609,7 +1609,7 @@ sort.Slice(keys, func(i, j int) bool {
 			</p>
 			<ul>
 				<li>CID version 1 only — no legacy CIDv0</li>
-				<li>codec <code>0x71</code> (DRISL) for records, or <code>0x55</code> (raw) for blobs — nothing else</li>
+				<li>codec <code>0x71</code> (DRISL) for records, or <code>0x55</code> (raw) for <em>blobs</em> — nothing else</li>
 				<li>SHA-256 only, 32-byte digest</li>
 				<li>binary inside DRISL; base32-lowercase with a <code>b</code> prefix everywhere else</li>
 			</ul>
@@ -1689,6 +1689,45 @@ sort.Slice(keys, func(i, j int) bool {
 			<p>
 				(If you have used IPLD, note that this is <em>not</em> DAG-JSON.
 				DAG-JSON spells a link as <code>{"/": "bafy…"}</code>; ATProto deliberately chose <code>$link</code> instead, on the grounds that a field named <code>/</code> confuses everybody.)
+			</p>
+			<p>
+				One more addition, and it is the one that explains the second codec.
+			</p>
+			<p>
+				A <strong>blob</strong> is a <em>file</em> — an image, a video, an audio clip, a <abbr title="Portable Document Format">PDF</abbr>, anything at all.
+				Records do not contain files.
+				They <em>point</em> at them.
+			</p>
+			<p>
+				Blobs are not <strong><abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr></strong>, and they are not <abbr title="Concise Binary Object Representation">CBOR</abbr>.
+				A blob is just the bytes of the file, and its <abbr title="Content IDentifier">CID</abbr> is the SHA-256 <em>digest</em> of all of those bytes, whole.
+				ATProto does not chop files into chunks the way IPFS does.
+			</p>
+			<p>
+				Which is why blobs get codec <code>0x55</code> instead of <code>0x71</code> — and why their <abbr title="Content IDentifier">CID</abbr>s begin <code>bafkrei…</code> rather than <code>bafyrei…</code>.
+			</p>
+			<p>
+				The <em>reference</em> to a blob, though, lives inside a record.
+				So the reference <em>is</em> <strong><abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr></strong> — a map with four fields:
+			</p>
+			<figure>
+				<pre><code>
+{
+  "$type":    "blob",
+  "ref":      &lt;link&gt;,          the CID of the file — codec 0x55
+  "mimeType": "image/jpeg",
+  "size":     123456           the length in bytes
+}
+				</code></pre>
+			</figure>
+			<p>
+				<mark>So a blob reference is a <abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr> object that points at bytes which are not <abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr> at all.</mark>
+			</p>
+			<p>
+				Which is the clearest illustration of something said earlier — <abbr title="Content IDentifier">CID</abbr>s are a general mechanism, and <abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr> is only one of the things they can point at.
+			</p>
+			<p>
+				(More at <a href="/atproto/blob/">ATProto Blobs</a>.)
 			</p>
 		</section>
 		<section>
@@ -1987,9 +2026,12 @@ sort.Slice(keys, func(i, j int) bool {
 				<li><a href="/atproto/">AT-Protocol (<abbr title="AT-Protocol">ATProto</abbr>)</a></li>
 			</ul>
 		</section>
-		<!-- section>
+		<section>
 			<h1>B</h1>
-		</section -->
+			<ul>
+				<li><a href="/atproto/blob/">Blobs (ATProto)</a></li>
+			</ul>
+		</section>
 		<section>
 			<h1>C</h1>
 			<ul>
@@ -2114,6 +2156,7 @@ sort.Slice(keys, func(i, j int) bool {
 			<li><a href="/atproto/">AT-Protocol (<abbr title="AT-Protocol">ATProto</abbr>)</a></li>
 			<li><a href="/atproto/record/">ATProto Record</a></li>
 			<li><a href="/atproto/mst/">ATProto Merkle Search Tree (<abbr title="Merkle Search Tree">MST</abbr>)</a></li>
+			<li><a href="/atproto/blob/">ATProto Blobs</a></li>
 			<li><a href="/atproto/lexicon/">ATProto Lexicon</a></li>
 			<li><a href="/atproto/service/pds/">ATProto Personal Data Server (<abbr title="Personal Data Server">PDS</abbr>)</a></li>
 			<li><a href="/json-ld/">JSON-LD</a></li>
