@@ -30,7 +30,7 @@
 		<hgroup>
 			<h1 property="headline"><abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr></h1>
 			<p>
-				the deterministic subset of <abbr title="Concise Binary Object Representation">CBOR</abbr> used by the AT-Protocol (ATProto) — the successor to DAG-CBOR
+				the deterministic subset of <abbr title="Concise Binary Object Representation">CBOR</abbr> used by ATProto, IPFS, and others — the successor to DAG-CBOR
 			</p>
 		</hgroup>
 		<p>
@@ -404,16 +404,12 @@
 			</p>
 			<figure>
 				<pre>
-       one byte
-   ┌───────────────┐
-     7 6 5   4 3 2 1 0
-     ┌─────┐ ┌───────┐
-     │ 0 1 1│ │0 1 1 0│0│
-     └──┬──┘ └───┬───┘
-        │        │
-        │        └─── additional information  =  12
-        │
-        └──────────── major type  =  3  (a text string)
+   one byte:  0 1 1   0 1 1 0 0     =  0x6c
+              └─┬─┘   └───┬───┘
+                │         │
+                │         └── additional information  =  01100  =  12
+                │
+                └──────────── major type              =  011    =  3   (a text string)
 
    so this byte says: "a text string, 12 bytes long"
 				</pre>
@@ -1089,8 +1085,9 @@
 				<pre>
   bafyreigxaqa44p6zqmu2nmfup7o3e2ux6rhckreub6vxoqbcgh5wblho3q
   bafkreifjjcie6lypi6ny7amxnfftagclbuxndqonfipmb64f2km2devei4
-    ↑↑
-    these two characters differ — and that is the codec byte
+     ↑
+     this one character is the codec byte — everything else
+     after it is the digest, which differs because the content differs
 			</pre>
 			</figure>
 			<p>
