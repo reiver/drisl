@@ -113,29 +113,76 @@
 			If even one bit of the document changed, the <em>digest</em> (that the <em>hash function</em> returned) changes completely.
 		</p>
 		<p>
-			This works beautifully.
-			<strong>For bytes.</strong>
+			This works beautifully — provided we all agree on one thing.
 		</p>
 		<p>
-			But now suppose the thing I want to hash is not a stream of bytes.
-			It is <em>structured data</em> — a record, an object, a map from names to values.
-			Something like:
+			<mark>We have to agree that two files with different bytes are <em>different files</em>.</mark>
 		</p>
-		<figure>
-			<pre>
+		<p>
+			Which sounds too obvious to be worth saying out loud.
+		</p>
+		<p>
+			It is not.
+			Whether it is true depends entirely on what <em>kind</em> of file you are holding.
+		</p>
+		<section>
+			<h1>When Are Two Files the Same File?</h1>
+			<p>
+				Start with a <strong>JPEG</strong>.
+			</p>
+			<p>
+				Take two JPEG files that differ by a single byte.
+				Are they the same file?
+			</p>
+			<p>
+				<strong>No.</strong>
+			</p>
+			<p>
+				Something changed.
+				Maybe a pixel. Maybe a timestamp tucked away in the metadata. Maybe the quality setting some encoder used.
+				Whatever it was, nobody expects the two to be interchangeable, and nobody is the least bit surprised when they turn out to have different <em>digests</em>.
+			</p>
+			<p>
+				For a JPEG, <q>the file</q> and <q>the bytes</q> are the same idea.
+				If you want to know whether two of them are the same, you compare the bytes.
+				Done.
+			</p>
+			<p>
+				Now ask the same question about <strong>JSON</strong>.
+			</p>
+			<figure>
+				<pre>
 {"text": "Hello world!", "langs": ["en"]}
-			</pre>
-		</figure>
-		<p>
-			Here is the trouble.
-			That is not bytes.
-			That is <em>an idea about</em> bytes.
-		</p>
-		<p>
-			And the same idea can be written down many different ways:
-		</p>
-		<figure>
-			<pre>
+{"langs": ["en"], "text": "Hello world!"}
+				</pre>
+			</figure>
+			<p>
+				Those are different bytes.
+				<code>diff</code> will say so.
+				<code>cmp</code> will say so.
+				SHA-256 will say so, very loudly.
+			</p>
+			<p>
+				Are they the same file?
+			</p>
+			<p>
+				<strong>Yes.</strong>
+			</p>
+			<p>
+				In JSON, the order of the keys in an object carries no meaning.
+				The order is not <em>part of the data</em>.
+				Hand both of those to any JSON parser ever written and you get back the same two fields holding the same two values.
+				A program that behaved differently depending on which one it received would be considered <em>broken</em>.
+			</p>
+			<p>
+				And key order is only one of the ways this happens.
+				Whitespace is another — JSON does not care how much of it there is, or where you put it.
+			</p>
+			<p>
+				So all four of these are the same file, too:
+			</p>
+			<figure>
+				<pre>
 {"text": "Hello world!", "langs": ["en"]}
 {"langs": ["en"], "text": "Hello world!"}
 {"text":"Hello world!","langs":["en"]}
@@ -143,16 +190,30 @@
   "text" : "Hello world!",
   "langs": [ "en" ]
 }
-			</pre>
-		</figure>
-		<p>
-			Four files.
-			<em>Four different sequences of bytes.</em>
-			<em>Four different SHA-256 digests.</em>
-		</p>
-		<p>
-			And yet any JSON parser on Earth will tell you they are the same data.
-		</p>
+				</pre>
+			</figure>
+			<p>
+				Four files.
+				<em>Four different sequences of bytes.</em>
+				<em>Four different SHA-256 digests.</em>
+			</p>
+			<p>
+				<em>One</em> piece of data.
+			</p>
+			<p>
+				<mark>That is the difference. With a JPEG we treat the file as <em>just bytes</em>. With JSON we do not.</mark>
+			</p>
+			<p>
+				With JSON we have decided — all of us, everywhere, without ever really discussing it — that certain differences in the bytes are <em>not</em> differences in the data.
+			</p>
+			<p>
+				A JSON file is not really bytes.
+				It is <em>an idea</em>, and the bytes are one of several equally correct ways of writing that idea down.
+			</p>
+			<p>
+				Which is convenient, right up until the moment you want a <em>digest</em>.
+			</p>
+		</section>
 		<p>
 			<strong>LET ME SAY THAT AGAIN, BECAUSE EVERYTHING ELSE IN THIS ARTICLE FOLLOWS FROM IT.</strong>
 			<mark>If the same data can be written down more than one way, then the data does not have a <em>digest</em>.</mark>
