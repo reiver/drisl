@@ -108,9 +108,9 @@
 			Suppose I want to prove to you that a document has not been tampered with.
 		</p>
 		<p>
-			The standard move is a <em>hash</em>.
-			I run the document's bytes through SHA-256, I publish the resulting 32 bytes, and now anybody who has the document can re-run SHA-256 and check that they get the same 32 bytes.
-			If even one bit of the document changed, the hash changes completely.
+			The standard move is a <em>hash function</em>.
+			I run the document's bytes through the SHA-256 <em>hash function</em>, I publish the resulting 32 byte <em>digest</em> (that the SHA-256 <em>hash function</em> returned), and now anybody who has the document can re-run the SHA-256 <em>hash function</em> and check that they get the same 32 byte <em>digest</em>.
+			If even one bit of the document changed, the <em>digest</em> (that the <em>hash function</em> returned) changes completely.
 		</p>
 		<p>
 			This works beautifully.
@@ -148,15 +148,15 @@
 		<p>
 			Four files.
 			<em>Four different sequences of bytes.</em>
-			<em>Four different SHA-256 hashes.</em>
+			<em>Four different SHA-256 digests.</em>
 		</p>
 		<p>
 			And yet any JSON parser on Earth will tell you they are the same data.
 		</p>
 		<p>
 			<strong>LET ME SAY THAT AGAIN, BECAUSE EVERYTHING ELSE IN THIS ARTICLE FOLLOWS FROM IT.</strong>
-			<mark>If the same data can be written down more than one way, then the data does not have a hash.</mark>
-			Only each particular <em>writing down</em> of it has a hash.
+			<mark>If the same data can be written down more than one way, then the data does not have a <em>digest</em>.</mark>
+			Only each particular <em>writing down</em> of it has a <em>digest</em>.
 		</p>
 		<p>
 			That is fatal for a surprising number of things you might want to build:
@@ -169,7 +169,7 @@
 			</li>
 			<li>
 				<strong>Content addressing.</strong>
-				If the <em>name</em> of a piece of data is its hash, then re-saving it under a different spelling gives it a different name, and all the links to it break.
+				If the <em>name</em> of a piece of data is its <em>digest</em>, then re-saving it under a different spelling gives it a different name, and all the links to it break.
 			</li>
 			<li>
 				<strong>Deduplication.</strong>
@@ -177,7 +177,7 @@
 			</li>
 			<li>
 				<strong>Merkle trees.</strong>
-				Any structure built out of <q>the hash of the thing below me</q> comes apart if the thing below can be re-spelled.
+				Any structure built out of <q>the <em>digest</em> of the thing below me</q> comes apart if the thing below can be re-spelled.
 			</li>
 		</ul>
 		<p>
@@ -909,7 +909,7 @@
 		</p>
 		<p>
 			A DRISL link contains a <strong><abbr title="Content IDentifier">CID</abbr></strong> — a <strong>Content IDentifier</strong>.
-			Which is, more or less, a hash with a small amount of self-describing metadata bolted to the front.
+			Which is, more or less, a <em>digest</em> with a small amount of self-describing metadata bolted to the front.
 		</p>
 		<p>
 			The difference between a URL and a CID is worth stating plainly, and Nick Gerakines put it as well as anybody:
@@ -922,7 +922,7 @@
 		<p>
 			A CID does not tell you where the data lives.
 			It tells you how to recognize the data when you see it.
-			Get the bytes from anywhere you like — a friend, a cache, a USB stick — hash them, and if the hash matches, the bytes are right.
+			Get the bytes from anywhere you like — a friend, a cache, a USB stick — hash them, and if the <em>digest</em> matches, the bytes are right.
 			Nobody has to be trusted.
 		</p>
 		<p>
@@ -1029,7 +1029,7 @@
 			</p>
 			<p>
 				<strong>Do not leave it out.</strong>
-				Leaving it out produces a byte string that other implementations will reject — and, worse, a different hash.
+				Leaving it out produces a byte string that other implementations will reject — and, worse, a different <em>digest</em>.
 			</p>
 			<p>
 				More on tag 42 at <a href="tag-42/">Tag 42</a>.
@@ -1196,7 +1196,7 @@ bafyreigxaqa44p6zqmu2nmfup7o3e2ux6rhckreub6vxoqbcgh5wblho3q
 			And now re-read the first section of this article, because this is the payoff:
 		</p>
 		<p>
-			If the key order were not fixed, the bytes would differ, so the hash would differ, so <em>the name would differ</em>.
+			If the key order were not fixed, the bytes would differ, so the <em>digest</em> would differ, so <em>the name would differ</em>.
 			The same record would have several names.
 			Links to it would break depending on which library last re-saved it.
 		</p>
@@ -1482,7 +1482,7 @@ sort.Slice(keys, func(i, j int) bool {
 				Why 53? Because that is where JavaScript's <code>Number</code> stops being able to represent every integer exactly, and a great deal of the software reading these records is JavaScript.
 			</p>
 			<p>
-				<strong>Only two CID codecs, one hash, one text encoding.</strong>
+				<strong>Only two CID codecs, one hash function, one text encoding.</strong>
 			</p>
 			<p>
 				ATProto calls this its <q>blessed</q> CID format:
@@ -1568,7 +1568,7 @@ sort.Slice(keys, func(i, j int) bool {
 				<li>Fill in every field <em>except</em> <code>sig</code>.</li>
 				<li>Encode that object as DRISL.</li>
 				<li>SHA-256 the bytes.</li>
-				<li>Sign the raw hash with the account's signing key.</li>
+				<li>Sign the raw <em>digest</em> with the account's signing key.</li>
 				<li>Put the signature in <code>sig</code>.</li>
 			</ol>
 			<p>
@@ -1737,7 +1737,7 @@ sort.Slice(keys, func(i, j int) bool {
 		</p>
 		<p>
 			<strong>One: a decoder accepting your bytes does not mean your bytes are right.</strong>
-			You can write non-conformant DRISL, have every library you test against read it happily, and only discover the problem when a hash does not match somewhere downstream — which is to say, at the worst possible moment, far away from the cause.
+			You can write non-conformant DRISL, have every library you test against read it happily, and only discover the problem when a <em>digest</em> does not match somewhere downstream — which is to say, at the worst possible moment, far away from the cause.
 			<mark>Test against the test suite, not against a decoder.</mark>
 		</p>
 		<p>
@@ -1772,7 +1772,7 @@ sort.Slice(keys, func(i, j int) bool {
 		<h1>In Summary</h1>
 		<ol>
 			<li>
-				<strong>Structured data has no hash</strong> — only a particular <em>writing down</em> of it does. A deterministic encoding fixes that by allowing exactly one writing down.
+				<strong>Structured data has no <em>digest</em></strong> — only a particular <em>writing down</em> of it does. A deterministic encoding fixes that by allowing exactly one writing down.
 			</li>
 			<li>
 				<strong><abbr title="Concise Binary Object Representation">CBOR</abbr></strong> is JSON's data model in binary, plus raw bytes and tags. It is RFC 8949, an Internet Standard.
