@@ -233,20 +233,23 @@
 				<mark>That is the difference. With a JPEG we treat the file as <em>just bytes</em>. With JSON we do not.</mark>
 			</p>
 			<p>
-				With JSON we have decided — all of us, everywhere, without ever really discussing it — that certain differences in the bytes are <em>not</em> differences in the data.
+				The creators of JSON decided that certain differences in the bytes are <em>not</em> differences in the information.
 			</p>
 			<p>
-				A JSON file is not really bytes.
-				It is <em>an idea</em>, and the bytes are one of several equally correct ways of writing that idea down.
+				So, we cannot just treat a JSON file as just bytes.
+				Some JSON files are considered <em>the same</em> as other JSON files even though they differ at the byte level.
 			</p>
 			<p>
-				Which is convenient, right up until the moment you want a <em>digest</em>.
+				Which is fine right up until the moment you want a <em>digest</em> of the JSON information.
+			</p>
+			<p>
+				So, now what‽
+				<mark>This is where something like <abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr> becomes useful.</mark>
 			</p>
 		</section>
 		<p>
 			<strong>LET ME SAY THAT AGAIN, BECAUSE EVERYTHING ELSE IN THIS ARTICLE FOLLOWS FROM IT.</strong>
-			<mark>If the same data can be written down more than one way, then the data does not have a <em>digest</em>.</mark>
-			Only each particular <em>writing down</em> of it has a <em>digest</em>.
+			<mark>If the same information can be written down more than one way <u>and still be considered <em>the same</em></u>, then the information does not have a meaningful <em>digest</em> (since there will be multiple digests for the same information)</mark> — unless we do something.
 		</p>
 		<p>
 			That is fatal for a surprising number of things you might want to build:
@@ -272,7 +275,7 @@
 		</ul>
 		<p>
 			So you need a rule.
-			A rule that says: <em>of all the possible ways to write this data down, exactly one is allowed.</em>
+			A rule that says: <em>of all the possible ways to write this data down, exactly one is allowed when computing the digest.</em>
 		</p>
 		<p>
 			A rule like that is called a <strong>deterministic encoding</strong>, or a <strong>canonical encoding</strong>.
