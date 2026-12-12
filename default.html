@@ -10,6 +10,9 @@
 <meta name="category" content="at-protocol" />
 <meta name="category" content="cbor" />
 <meta name="category" content="content addressing" />
+<meta name="category" content="dag-cbor" />
+<meta name="category" content="dasl" />
+<meta name="category" content="deterministic encoding" />
 <meta name="category" content="deterministic representation for interoperable structures and links" />
 <meta name="category" content="deterministic representation for interoperable structures &amp; links" />
 <meta name="category" content="drisl" />
@@ -44,42 +47,1795 @@
 	<p>
 		<strong><abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr></strong> is the successor to <strong>DAG-CBOR</strong>, and shares its multicodec code — <code>0x71</code>.
 	</p>
+	<p>
+		The name is an acronym.
+		<strong><abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr></strong> stands for <strong>Deterministic Representation for Interoperable Structures &amp; Links</strong>.
+	</p>
+	<p>
+		This article assumes you can read a hexadecimal byte dump and that you know what a <em>hash function</em> is.
+		It does <em>not</em> assume you know <strong><abbr title="Concise Binary Object Representation">CBOR</abbr></strong>, or <strong>ATProto</strong>, or <strong>IPFS</strong>.
+		Those get explained as we go.
+	</p>
 	<section>
-		<h1>Introduction</h1>
+		<h1>You May Have Heard This Called DAG-CBOR</h1>
 		<p>
-			<!-- TODO -->
+			Let's get the confusing part out of the way first, because you will hit it within five minutes of reading anyone else's documentation.
+		</p>
+		<p>
+			<strong><abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr></strong> and <strong>DAG-CBOR</strong> are, on the wire, <em>the same thing</em>.
+		</p>
+		<p>
+			Same bytes.
+			Same rules, near enough.
+			Same multicodec number, <code>0x71</code>.
+			A file written by a DAG-CBOR encoder is read by a <strong><abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr></strong> decoder, and the other way around.
+		</p>
+		<p>
+			<mark>Nothing on the network changed when the name changed.</mark>
+		</p>
+		<p>
+			So why two names?
+		</p>
+		<p>
+			Because of where the <em>specification</em> lives, and what it drags along with it.
+		</p>
+		<p>
+			<strong>DAG-CBOR</strong> is a codec defined by <strong>IPLD</strong>, which is part of the <strong>IPFS</strong> project.
+			To read the DAG-CBOR specification properly you end up reading about the IPLD Data Model, and then about IPFS, and then about a stack of machinery that most people using the format have no interest in.
+			Its own specification is still marked <q>Descriptive - Draft</q>.
+		</p>
+		<p>
+			<strong><abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr></strong> is the same format re-specified from scratch, on top of <strong><abbr title="Concise Binary Object Representation">CBOR</abbr></strong> directly, with no IPLD and no IPFS in the dependency chain.
+			It is a few pages long.
+			It is marked <strong>Stable</strong>.
+			It has a test suite.
+		</p>
+		<p>
+			That is the whole story.
+			<mark>DRISL is not a new format. It is a better-written specification of an existing one.</mark>
+		</p>
+		<p>
+			If you are reading ATProto documentation written before about 2025, it will say DAG-CBOR.
+			If you are reading documentation written after, it will say DRISL.
+			They are talking about the same bytes.
 		</p>
 	</section>
 	<section>
-		<h1>Example</h1>
+		<h1>The Problem: Two Ways to Write the Same Thing</h1>
 		<p>
-			<!-- TODO -->
+			Before the format, the problem.
+		</p>
+		<p>
+			Suppose I want to prove to you that a document has not been tampered with.
+		</p>
+		<p>
+			The standard move is a <em>hash</em>.
+			I run the document's bytes through SHA-256, I publish the resulting 32 bytes, and now anybody who has the document can re-run SHA-256 and check that they get the same 32 bytes.
+			If even one bit of the document changed, the hash changes completely.
+		</p>
+		<p>
+			This works beautifully.
+			<strong>For bytes.</strong>
+		</p>
+		<p>
+			But now suppose the thing I want to hash is not a stream of bytes.
+			It is <em>structured data</em> — a record, an object, a map from names to values.
+			Something like:
+		</p>
+		<figure>
+			<pre>
+{"text": "Hello world!", "langs": ["en"]}
+			</pre>
+		</figure>
+		<p>
+			Here is the trouble.
+			That is not bytes.
+			That is <em>an idea about</em> bytes.
+		</p>
+		<p>
+			And the same idea can be written down many different ways:
+		</p>
+		<figure>
+			<pre>
+{"text": "Hello world!", "langs": ["en"]}
+{"langs": ["en"], "text": "Hello world!"}
+{"text":"Hello world!","langs":["en"]}
+{
+  "text" : "Hello world!",
+  "langs": [ "en" ]
+}
+			</pre>
+		</figure>
+		<p>
+			Four files.
+			<em>Four different sequences of bytes.</em>
+			<em>Four different SHA-256 hashes.</em>
+		</p>
+		<p>
+			And yet any JSON parser on Earth will tell you they are the same data.
+		</p>
+		<p>
+			<strong>LET ME SAY THAT AGAIN, BECAUSE EVERYTHING ELSE IN THIS ARTICLE FOLLOWS FROM IT.</strong>
+			<mark>If the same data can be written down more than one way, then the data does not have a hash.</mark>
+			Only each particular <em>writing down</em> of it has a hash.
+		</p>
+		<p>
+			That is fatal for a surprising number of things you might want to build:
+		</p>
+		<ul>
+			<li>
+				<strong>Digital signatures.</strong>
+				You do not sign data, you sign bytes.
+				If I sign one spelling and you re-serialize into another, my signature stops verifying — even though neither of us changed anything meaningful.
+			</li>
+			<li>
+				<strong>Content addressing.</strong>
+				If the <em>name</em> of a piece of data is its hash, then re-saving it under a different spelling gives it a different name, and all the links to it break.
+			</li>
+			<li>
+				<strong>Deduplication.</strong>
+				Two copies of identical data look like two different things.
+			</li>
+			<li>
+				<strong>Merkle trees.</strong>
+				Any structure built out of <q>the hash of the thing below me</q> comes apart if the thing below can be re-spelled.
+			</li>
+		</ul>
+		<p>
+			So you need a rule.
+			A rule that says: <em>of all the possible ways to write this data down, exactly one is allowed.</em>
+		</p>
+		<p>
+			A rule like that is called a <strong>deterministic encoding</strong>, or a <strong>canonical encoding</strong>.
+			The two terms mean the same thing, and you will see both.
+		</p>
+		<p>
+			<mark><strong><abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr></strong> is such a rule, applied to <strong><abbr title="Concise Binary Object Representation">CBOR</abbr></strong>.</mark>
+		</p>
+		<p>
+			That is all it is.
+			It is not a data format.
+			It is a <em>restriction</em> on a data format, chosen so that the restriction leaves exactly one legal way to write anything down.
+		</p>
+	</section>
+	<section>
+		<h1>What a <q>Profile</q> Is</h1>
+		<p>
+			You will see <strong><abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr></strong> described as <q>a profile of CBOR</q>.
+			That phrase is worth a moment, because it is doing real work.
+		</p>
+		<p>
+			<mark>A <strong>profile</strong> is a specification that does not <em>add</em> anything. It only <em>takes away</em>.</mark>
+		</p>
+		<p>
+			It starts with an existing format, and it forbids some of what that format allows.
+			Nothing new is invented.
+			No new syntax, no new types, no new bytes that the original format would not recognize.
+		</p>
+		<p>
+			Which has a very pleasant consequence:
+		</p>
+		<p>
+			<strong>Everything written under the profile is still perfectly ordinary data in the original format.</strong>
+			Any tool that can read the original can read it.
+			The ATProto specification puts it plainly:
+		</p>
+		<blockquote>
+			<p>
+				All DRISL-CBOR data is valid CBOR, and can be read with any CBOR library.
+			</p>
+		</blockquote>
+		<p>
+			The restriction only bites in the other direction.
+			Plenty of valid CBOR is <em>not</em> valid DRISL.
+			The profile is a narrower box inside a wider one.
+		</p>
+		<figure>
+			<pre>
+    ┌─────────────────────────────────────────┐
+    │  CBOR  (RFC 8949)                       │
+    │                                         │
+    │     ┌───────────────────────────────┐   │
+    │     │  DRISL                        │   │
+    │     │                               │   │
+    │     │     ┌─────────────────────┐   │   │
+    │     │     │  ATProto's data     │   │   │
+    │     │     │  model              │   │   │
+    │     │     └─────────────────────┘   │   │
+    │     └───────────────────────────────┘   │
+    └─────────────────────────────────────────┘
+
+    every DRISL document is a CBOR document
+    every ATProto record is a DRISL document
+    the reverse is not true
+			</pre>
+		</figure>
+		<p>
+			Yes — <strong>ATProto</strong> is itself a profile of <strong><abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr></strong>.
+			It takes away a few more things.
+			We get to that near the end.
+		</p>
+	</section>
+	<section>
+		<h1>A Quick Tour of CBOR</h1>
+		<p>
+			To understand what <strong><abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr></strong> takes away, you need to know what <strong><abbr title="Concise Binary Object Representation">CBOR</abbr></strong> offers.
+		</p>
+		<p>
+			<strong><abbr title="Concise Binary Object Representation">CBOR</abbr></strong> stands for <strong>Concise Binary Object Representation</strong>.
+			It is defined by <a href="https://www.rfc-editor.org/rfc/rfc8949.html">RFC 8949</a>, which is <strong>STD 94</strong> — an Internet Standard, not a draft.
+		</p>
+		<p>
+			The one-sentence version: <mark><strong><abbr title="Concise Binary Object Representation">CBOR</abbr></strong> is JSON's data model, written in binary instead of text.</mark>
+		</p>
+		<p>
+			The same handful of things JSON can express — numbers, strings, true, false, null, arrays, objects — plus two that JSON cannot: <em>raw binary data</em>, and <em>tags</em>.
+			But written compactly, as bytes, with no quotes and no commas and no whitespace to argue about.
+		</p>
+		<p>
+			(This page is only as much CBOR as you need for DRISL.
+			For CBOR on its own terms, see <a href="/cbor/"><abbr title="Concise Binary Object Representation">CBOR</abbr></a>.
+			For the details of which parts of CBOR DRISL uses, see <a href="cbor/"><abbr title="Concise Binary Object Representation">CBOR</abbr>: How <abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr> Uses It</a>.)
+		</p>
+		<section>
+			<h1>The Head Byte</h1>
+			<p>
+				Almost everything in CBOR starts with one byte, and that byte is split in two.
+			</p>
+			<p>
+				The top <strong>3 bits</strong> say <em>what kind of thing this is</em>.
+				That is called the <strong>major type</strong>.
+			</p>
+			<p>
+				The bottom <strong>5 bits</strong> say <em>how big it is</em>, or <em>what its value is</em>.
+				That is called the <strong>additional information</strong>.
+			</p>
+			<figure>
+				<pre>
+       one byte
+   ┌───────────────┐
+     7 6 5   4 3 2 1 0
+     ┌─────┐ ┌───────┐
+     │ 0 1 1│ │0 1 1 0│0│
+     └──┬──┘ └───┬───┘
+        │        │
+        │        └─── additional information  =  12
+        │
+        └──────────── major type  =  3  (a text string)
+
+   so this byte says: "a text string, 12 bytes long"
+				</pre>
+			</figure>
+			<p>
+				Three bits can hold eight values.
+				So there are exactly eight major types, and there will only ever be eight.
+			</p>
+		</section>
+		<section>
+			<h1>The Eight Major Types</h1>
+			<figure>
+				<table>
+					<thead>
+						<tr>
+							<th>Major type</th>
+							<th>Holds</th>
+							<th>JSON equivalent</th>
+						</tr>
+					</thead>
+					<tbody>
+						<tr><td><strong>0</strong></td><td>unsigned integer, 0 to 2<sup>64</sup>−1</td><td>number</td></tr>
+						<tr><td><strong>1</strong></td><td>negative integer, −2<sup>64</sup> to −1</td><td>number</td></tr>
+						<tr><td><strong>2</strong></td><td>byte string — raw bytes</td><td><em>none</em></td></tr>
+						<tr><td><strong>3</strong></td><td>text string — UTF-8</td><td>string</td></tr>
+						<tr><td><strong>4</strong></td><td>array</td><td>array</td></tr>
+						<tr><td><strong>5</strong></td><td>map</td><td>object</td></tr>
+						<tr><td><strong>6</strong></td><td>tag — a label wrapped around one other item</td><td><em>none</em></td></tr>
+						<tr><td><strong>7</strong></td><td>floats, and <code>true</code> / <code>false</code> / <code>null</code></td><td>number, boolean, null</td></tr>
+					</tbody>
+				</table>
+			</figure>
+			<p>
+				Two of these deserve a note.
+			</p>
+			<p>
+				<strong>Major type 1</strong> is odd.
+				It does not store −5 as <q>5, negative</q>.
+				It stores <em>−1 − n</em>.
+				So to encode −5, you store 4.
+				To encode −1, you store 0.
+				This is so that the full range of the 5-bit field gets used, instead of wasting a value on a second zero.
+			</p>
+			<p>
+				<strong>Major type 6</strong>, the tag, is the one with no JSON equivalent at all.
+				A tag is a number wrapped around the <em>next</em> item, that says <q>interpret this as something more specific</q>.
+				RFC 8949 defines tags for dates, big numbers, decimal fractions, URIs, regular expressions, MIME messages, and more.
+			</p>
+			<p>
+				Hold on to the tag.
+				It becomes important.
+			</p>
+		</section>
+		<section>
+			<h1>When Five Bits Are Not Enough</h1>
+			<p>
+				Five bits can hold 0 through 31.
+				But a string can be longer than 31 bytes, and an integer can be larger than 31.
+			</p>
+			<p>
+				So the top few values of the additional-information field are reserved as escape hatches:
+			</p>
+			<figure>
+				<table>
+					<thead>
+						<tr>
+							<th>Additional info</th>
+							<th>Means</th>
+						</tr>
+					</thead>
+					<tbody>
+						<tr><td><strong>0–23</strong></td><td>that <em>is</em> the value. No more bytes.</td></tr>
+						<tr><td><strong>24</strong></td><td>the value is in the next <strong>1</strong> byte</td></tr>
+						<tr><td><strong>25</strong></td><td>the value is in the next <strong>2</strong> bytes</td></tr>
+						<tr><td><strong>26</strong></td><td>the value is in the next <strong>4</strong> bytes</td></tr>
+						<tr><td><strong>27</strong></td><td>the value is in the next <strong>8</strong> bytes</td></tr>
+						<tr><td><strong>28, 29, 30</strong></td><td>reserved — not well-formed CBOR</td></tr>
+						<tr><td><strong>31</strong></td><td><q>indefinite length</q> — see below</td></tr>
+					</tbody>
+				</table>
+			</figure>
+			<p>
+				So small things are tiny.
+				The number 10 is <em>one byte</em>.
+				The number 500 is three.
+			</p>
+			<figure>
+				<pre>
+   10   →  0a
+            └── major type 0, additional info 10.  Done.
+
+  500   →  19 01 f4
+           │  └──┴── 0x01f4 = 500
+           └─── major type 0, additional info 25 → "next 2 bytes"
+				</pre>
+			</figure>
+			<p>
+				And the last one, <strong>31</strong>, is the interesting one for our purposes.
+			</p>
+			<p>
+				It means <strong>indefinite length</strong>: <q>I am starting an array, and I am not going to tell you how long it is. I will send items until I send a <code>break</code> byte.</q>
+			</p>
+			<p>
+				That is genuinely useful if you are streaming data out of a sensor and do not know yet how much there will be.
+			</p>
+			<p>
+				It is also, as we will see, completely incompatible with hashing.
+			</p>
+		</section>
+		<section>
+			<h1>Reading Some Bytes</h1>
+			<p>
+				Let's decode a few things by hand, because the rest of this article is byte dumps.
+			</p>
+			<figure>
+				<pre>
+  62 65 6e
+  │  └──┴── "en"
+  └─── 0x62 = 0b011_00010 = major type 3 (text), length 2
+
+  the string "en"
+				</pre>
+			</figure>
+			<figure>
+				<pre>
+  81 62 65 6e
+  │  └────────── one item: the text string "en"
+  └─── 0x81 = 0b100_00001 = major type 4 (array), 1 item
+
+  the array ["en"]
+				</pre>
+			</figure>
+			<figure>
+				<pre>
+  a2 61 61 01 61 62 02
+  │  └──┴┘ │  └──┴┘ │
+  │   "a"  1   "b"  2
+  └─── 0xa2 = 0b101_00010 = major type 5 (map), 2 pairs
+
+  the map {"a": 1, "b": 2}
+				</pre>
+			</figure>
+			<p>
+				Note how a map is just <em>key, value, key, value</em>, with a count at the front.
+				There is no punctuation.
+				There is nothing separating one pair from the next.
+				The decoder knows where each item ends because each item said how long it was.
+			</p>
+			<p>
+				<mark>This is why CBOR has no whitespace problem.</mark>
+				There is nowhere to put whitespace.
+			</p>
+			<p>
+				Which removes <em>one</em> source of <q>same data, different bytes</q> for free.
+			</p>
+			<p>
+				It does not remove the others.
+			</p>
+		</section>
+	</section>
+	<section>
+		<h1>Where CBOR Lets You Choose</h1>
+		<p>
+			CBOR is a standard for <em>interchange</em>.
+			Its job is to let two programs exchange data.
+			For that job, flexibility is a feature.
+		</p>
+		<p>
+			So plain CBOR happily lets you write the same data several ways.
+			Here is where.
+		</p>
+		<p>
+			<strong>One.</strong> You can pad the length.
+			The number 10 fits in the head byte, but nothing stops you from using the 8-byte form:
+		</p>
+		<figure>
+			<pre>
+  0a                            ← 1 byte
+  18 0a                         ← 2 bytes
+  19 00 0a                      ← 3 bytes
+  1a 00 00 00 0a                ← 5 bytes
+  1b 00 00 00 00 00 00 00 0a    ← 9 bytes
+
+  all five of these decode to the number 10
+			</pre>
+		</figure>
+		<p>
+			<strong>Two.</strong> You can use indefinite lengths.
+			An array of two items can be <q>here are 2 items</q> or <q>here come some items… that's the lot</q>:
+		</p>
+		<figure>
+			<pre>
+  82 01 02           ← definite:   array(2), 1, 2
+  9f 01 02 ff        ← indefinite: array(?), 1, 2, break
+
+  both decode to [1, 2]
+			</pre>
+		</figure>
+		<p>
+			<strong>Three.</strong> You can pick a float size.
+			The value 1.5 is exactly representable in 16, 32, and 64 bits:
+		</p>
+		<figure>
+			<pre>
+  f9 3e 00                        ← half   (16-bit)
+  fa 3f c0 00 00                  ← single (32-bit)
+  fb 3f f8 00 00 00 00 00 00      ← double (64-bit)
+
+  all three decode to 1.5
+			</pre>
+		</figure>
+		<p>
+			<strong>Four.</strong> You can order map keys however you like.
+			<code>{"a":1,"b":2}</code> and <code>{"b":2,"a":1}</code> are both valid CBOR, and both decode to the same map.
+		</p>
+		<p>
+			<strong>Five.</strong> You can use any key type you like.
+			Unlike JSON, CBOR map keys are not restricted to strings.
+			You can key a map by integers, by byte strings, by arrays, by <code>null</code>.
+		</p>
+		<p>
+			<strong>Six.</strong> You can wrap things in tags, or not.
+			A date can be a tagged string, a tagged integer, or just a plain string that the application knows is a date.
+		</p>
+		<p>
+			<strong>Seven.</strong> You can repeat a key.
+			<code>{"a":1,"a":2}</code> is well-formed CBOR. What it <em>means</em> is anybody's guess.
+		</p>
+		<p>
+			Every one of those is reasonable for an interchange format.
+		</p>
+		<p>
+			And every single one of them breaks hashing.
+		</p>
+		<p>
+			<mark>The DRISL rules are, essentially, this list with the word <q>no</q> in front of each item.</mark>
+		</p>
+	</section>
+	<section>
+		<h1>The DRISL Rules</h1>
+		<p>
+			Here they are.
+			Nine rules.
+			Each one closes off one of the choices above.
+		</p>
+		<p>
+			(The specification itself is at <a href="https://dasl.ing/drisl.html">dasl.ing/drisl.html</a>, and is short enough to read in one sitting.
+			For a longer treatment of each rule, see <a href="rules/">The <abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr> Rules</a>.)
+		</p>
+		<section>
+			<h1>Rule 1 — Shortest Form</h1>
+			<p>
+				Every integer, every length, every array count, every map count, and every tag number must use the <em>shortest</em> encoding that holds it.
+			</p>
+			<figure>
+				<pre>
+  0a                            ← the only legal encoding of 10
+  18 0a                         ← ILLEGAL
+  19 00 0a                      ← ILLEGAL
+  1a 00 00 00 0a                ← ILLEGAL
+  1b 00 00 00 00 00 00 00 0a    ← ILLEGAL
+			</pre>
+			</figure>
+			<p>
+				The specification calls this <strong>preferred serialization</strong>.
+			</p>
+			<p>
+				Here is the boundary, which is worth memorizing because you will see it constantly in real dumps:
+			</p>
+			<figure>
+				<pre>
+  0 … 23     →  packed into the head byte
+  24 … 255   →  head byte + 1 more byte
+			</pre>
+			</figure>
+			<p>
+				So a 23-character string starts with one byte, and a 24-character string starts with two.
+				We will watch that happen in a moment.
+			</p>
+		</section>
+		<section>
+			<h1>Rule 2 — No Indefinite Lengths</h1>
+			<p>
+				Indefinite-length arrays, maps, strings and byte strings are forbidden.
+				So is the <code>break</code> byte that ends them.
+			</p>
+			<p>
+				The reason is almost philosophical.
+			</p>
+			<p>
+				You cannot hash something that has not finished arriving.
+				A content identifier is a statement about a <em>complete</em> document.
+				<q>Here is some data, and I will tell you later how much there was</q> is not a document — it is a conversation.
+			</p>
+			<p>
+				So DRISL encodes finite, bounded documents, and nothing else.
+			</p>
+		</section>
+		<section>
+			<h1>Rule 3 — Map Keys Must Be Strings</h1>
+			<p>
+				Quoting the specification directly:
+			</p>
+			<blockquote>
+				<p>
+					Implementations must reject map keys that are not strings.
+				</p>
+			</blockquote>
+			<p>
+				No integer keys. No byte-string keys. No arrays as keys.
+			</p>
+			<p>
+				This is partly to match what JSON can express — DRISL data has to survive a round trip through a JSON API — and partly because it makes the next rule much simpler.
+			</p>
+		</section>
+		<section>
+			<h1>Rule 4 — Map Keys Must Be Sorted</h1>
+			<p>
+				The keys in every map must appear in a fixed order.
+			</p>
+			<p>
+				Specifically, sorted by the <em>bytes of the encoded key</em>.
+			</p>
+			<p>
+				That is a slightly strange thing to sort by, and it has a subtlety in it that trips people up.
+				It gets its own section below.
+			</p>
+		</section>
+		<section>
+			<h1>Rule 5 — No Duplicate Keys</h1>
+			<p>
+				<code>{"a":1,"a":2}</code> must be rejected.
+			</p>
+			<p>
+				Not <q>last one wins</q>.
+				Not <q>first one wins</q>.
+				<em>Rejected.</em>
+			</p>
+			<p>
+				Note that Rule 4 makes duplicates trivially cheap to detect — if the keys are sorted, duplicates are adjacent.
+			</p>
+		</section>
+		<section>
+			<h1>Rule 6 — Floats Are 64-Bit, and Boring</h1>
+			<p>
+				If you encode a floating-point number, it must be a <strong>64-bit IEEE 754 double</strong>.
+				Never half-precision. Never single-precision.
+			</p>
+			<figure>
+				<pre>
+  fb 3f f8 00 00 00 00 00 00    ← the only legal encoding of 1.5
+  fa 3f c0 00 00                ← ILLEGAL (single)
+  f9 3e 00                      ← ILLEGAL (half)
+			</pre>
+			</figure>
+			<p>
+				Note that this is the <em>opposite</em> of what plain CBOR's deterministic rules say.
+				RFC 8949 says use the <em>shortest</em> float that preserves the value.
+				DRISL says always use the longest.
+			</p>
+			<p>
+				Both rules produce exactly one encoding, which is all determinism requires.
+				DRISL picks the one that does not require the encoder to work out whether a value is exactly representable in 16 bits — a calculation that implementations get wrong.
+			</p>
+			<p>
+				On top of that, the <em>strange</em> floats are banned outright:
+			</p>
+			<ul>
+				<li>infinity</li>
+				<li>negative infinity</li>
+				<li>NaN, in all its forms, including NaN with payloads</li>
+				<li>negative zero</li>
+			</ul>
+			<p>
+				Negative zero is the interesting one.
+				In IEEE 754, <code>-0.0</code> and <code>0.0</code> are different bit patterns that compare as <em>equal</em>.
+				That is exactly the kind of thing that destroys a canonical encoding: two spellings, one value.
+				So one of them had to go.
+			</p>
+			<p>
+				And the specification adds a note recommending you avoid floats altogether.
+			</p>
+			<p>
+				ATProto took that advice and went further — it bans floats completely.
+				More on that below, and in <a href="why-no-floats/">Why <abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr> Is Nervous About Floats</a>.
+			</p>
+		</section>
+		<section>
+			<h1>Rule 7 — Only <code>true</code>, <code>false</code>, <code>null</code></h1>
+			<p>
+				Major type 7 holds floats, but it also holds what CBOR calls <strong>simple values</strong> — a small set of singleton constants, numbered 0 to 255.
+			</p>
+			<p>
+				Four of them are defined by the standard:
+			</p>
+			<figure>
+				<pre>
+  20  false
+  21  true
+  22  null
+  23  undefined
+			</pre>
+			</figure>
+			<p>
+				DRISL allows the first three and forbids everything else — including <code>undefined</code>, and including the 250-odd unassigned simple values.
+			</p>
+			<p>
+				<code>undefined</code> is banned for a good reason.
+				A value that means <q>there is no value here</q> is impossible to distinguish from <em>a key that is simply absent</em>, which immediately gives you two ways to say the same thing.
+			</p>
+		</section>
+		<section>
+			<h1>Rule 8 — Only Tag 42</h1>
+			<p>
+				Remember tags — major type 6, the label you can wrap around any item.
+			</p>
+			<p>
+				RFC 8949 defines quite a few:
+			</p>
+			<figure>
+				<table>
+					<thead>
+						<tr><th>Tag</th><th>Means</th></tr>
+					</thead>
+					<tbody>
+						<tr><td>0</td><td>date/time as an RFC 3339 string</td></tr>
+						<tr><td>1</td><td>date/time as seconds since 1970</td></tr>
+						<tr><td>2</td><td>unsigned bignum</td></tr>
+						<tr><td>3</td><td>negative bignum</td></tr>
+						<tr><td>4</td><td>decimal fraction</td></tr>
+						<tr><td>5</td><td>bigfloat</td></tr>
+						<tr><td>32</td><td>URI</td></tr>
+						<tr><td>55799</td><td>self-described CBOR</td></tr>
+					</tbody>
+				</table>
+			</figure>
+			<p>
+				<strong><abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr> rejects every single one of them.</strong>
+			</p>
+			<p>
+				Exactly one tag survives: <strong>tag 42</strong>, which means <q>this is a link</q>.
+			</p>
+			<p>
+				Why so brutal?
+			</p>
+			<p>
+				Because a tag is a second way to say something.
+				If a date can be tag 0 wrapped around a string, <em>or</em> tag 1 wrapped around an integer, <em>or</em> an untagged string that the application happens to treat as a date, then a date has three spellings.
+				And if tag 2 (<q>bignum</q>) can hold the number 5, then 5 has two spellings: as a bignum, and as a plain integer.
+			</p>
+			<p>
+				RFC 8949 is explicit that a deterministic protocol has to settle this.
+				DRISL settles it in the simplest possible way: there is only one tag, so there is nothing to settle.
+			</p>
+		</section>
+		<section>
+			<h1>Rule 9 — One Document, Nothing After It</h1>
+			<p>
+				A DRISL document is exactly one top-level item.
+			</p>
+			<p>
+				You may not concatenate two of them.
+				You may not append extra bytes to the end.
+				Trailing bytes are not <q>ignored</q> — they make the document invalid.
+			</p>
+			<p>
+				Which follows directly from what the whole exercise is for.
+				If you are hashing a document, then <em>every</em> byte is part of the document.
+				There is no such thing as a byte that does not count.
+			</p>
+		</section>
+	</section>
+	<section>
+		<h1>Map Key Ordering: The Rule That Looks Like Two Rules</h1>
+		<p>
+			Rule 4 said: sort map keys by the <em>bytes of the encoded key</em>.
+		</p>
+		<p>
+			If you go and read the underlying standards, you will find what looks like a contradiction, and it is worth clearing up, because a lot of people have been confused by it.
+		</p>
+		<p>
+			RFC 8949 defines <strong>two</strong> different orderings.
+		</p>
+		<p>
+			<strong>Section 4.2.1</strong> — <em>bytewise lexicographic order of the encoded keys</em>.
+			You encode each key to bytes, then sort those byte sequences like strings.
+		</p>
+		<p>
+			<strong>Section 4.2.3</strong> — <em>length-first</em>.
+			Shorter keys come first; keys of equal length are compared bytewise.
+		</p>
+		<p>
+			These are genuinely different.
+			RFC 8949 gives its own example of a set of keys that the two rules sort differently.
+		</p>
+		<p>
+			And now the problem.
+			DRISL inherits <strong>4.2.1</strong>, the bytewise rule.
+			But the DAG-CBOR specification says — and this is a direct quote:
+		</p>
+		<blockquote>
+			<p>
+				The keys in every map must be sorted in (byte-wise) lexical order, including their major type 3 and length. Therefore, the keys are sorted by length first.
+			</p>
+		</blockquote>
+		<p>
+			So one says bytewise, the other says length-first, and they are supposed to produce identical bytes.
+		</p>
+		<p>
+			Which is it?
+		</p>
+		<p>
+			<mark>It is both. They are the same rule.</mark>
+		</p>
+		<p>
+			Here is why, and it is a nice little piece of reasoning.
+		</p>
+		<p>
+			Rule 3 said map keys must be <strong>text strings</strong>.
+			And Rule 1 said lengths use the shortest form.
+			So the head byte of every key <em>is</em> its length:
+		</p>
+		<figure>
+			<pre>
+  length  0 … 23      →  head is 0x60 + length      (0x60 … 0x77)
+  length 24 … 255     →  head is 0x78, then length
+  length 256 … 65535  →  head is 0x79, then length
+			</pre>
+		</figure>
+		<p>
+			Look at that column of head bytes.
+			<mark>It only ever goes up as the string gets longer.</mark>
+			A 5-byte string starts with <code>0x65</code>; a 9-byte string starts with <code>0x69</code>; a 30-byte string starts with <code>0x78</code>.
+		</p>
+		<p>
+			So when you compare two encoded keys bytewise, the <em>very first byte you compare</em> is effectively a comparison of their lengths.
+			Only if the lengths match do you ever reach the actual characters.
+		</p>
+		<p>
+			Which is precisely the definition of length-first ordering.
+		</p>
+		<p>
+			<strong>Bytewise-on-the-encoding <em>is</em> length-first, as long as every key is a text string.</strong>
+			And in DRISL, every key is a text string.
+		</p>
+		<p>
+			The two rules could only diverge if you were allowed to mix key types — an integer key against a string key, say.
+			Rule 3 makes that impossible.
+		</p>
+		<p>
+			Here is the demonstration.
+			Sort this set of keys both ways:
+		</p>
+		<figure>
+			<pre>
+  "b"   "aa"   "z"   "createdAt"   "text"   "$type"   "a"
+
+  bytewise on encoding:   "a"  "b"  "z"  "aa"  "text"  "$type"  "createdAt"
+  length-first:           "a"  "b"  "z"  "aa"  "text"  "$type"  "createdAt"
+                           ↑                                     ↑
+                           identical, all the way down
+			</pre>
+		</figure>
+		<p>
+			Now look closely at that order, because it contains a trap.
+		</p>
+		<p>
+			<mark><code>"text"</code> comes <em>before</em> <code>"$type"</code>.</mark>
+		</p>
+		<p>
+			If you were expecting alphabetical order, that looks broken.
+			<code>$</code> is byte <code>0x24</code>, which sorts before every letter in ASCII — surely <code>"$type"</code> goes first?
+		</p>
+		<p>
+			No. <code>"text"</code> is 4 bytes and <code>"$type"</code> is 5, and <strong>length wins</strong>.
+		</p>
+		<p>
+			This surprises people constantly, because <code>$type</code> is the field that names an ATProto record's schema, and it is written first in every example in every document you will ever read.
+			<em>It is not first in the bytes.</em>
+		</p>
+		<p>
+			<strong>So: never sort your keys with your language's ordinary string comparison.</strong>
+			In Go, <code>sort.Strings()</code> on the keys gives you the wrong answer.
+			In Python, <code>sorted(d)</code> gives you the wrong answer.
+			You must sort on the <em>encoded</em> keys, or equivalently sort by <em>(length, bytes)</em>.
+		</p>
+		<p>
+			This is a real bug that real libraries have shipped.
+			The DAG-CBOR specification itself notes an implementation that <q>Map keys are sorted in alphanumeric order using <code>sort.Strings()</code> on encode.</q>
+		</p>
+		<p>
+			There is more to say about this than fits here — see <a href="map-key-ordering/">Map Key Ordering</a>.
+		</p>
+	</section>
+	<section>
+		<h1>Links: Tag 42, and a Mysterious Zero Byte</h1>
+		<p>
+			We said tag 42 is the one surviving tag, and that it means <q>this is a link</q>.
+		</p>
+		<p>
+			A link to <em>what</em>?
+		</p>
+		<p>
+			Not to a location.
+			DRISL links do not contain URLs.
+		</p>
+		<p>
+			A DRISL link contains a <strong><abbr title="Content IDentifier">CID</abbr></strong> — a <strong>Content IDentifier</strong>.
+			Which is, more or less, a hash with a small amount of self-describing metadata bolted to the front.
+		</p>
+		<p>
+			The difference between a URL and a CID is worth stating plainly, and Nick Gerakines put it as well as anybody:
+		</p>
+		<blockquote>
+			<p>
+				While a URL answers <q>where can I find this?</q>, a CID answers <q>what is this?</q>
+			</p>
+		</blockquote>
+		<p>
+			A CID does not tell you where the data lives.
+			It tells you how to recognize the data when you see it.
+			Get the bytes from anywhere you like — a friend, a cache, a USB stick — hash them, and if the hash matches, the bytes are right.
+			Nobody has to be trusted.
+		</p>
+		<p>
+			(CIDs are not a DRISL invention, and not an ATProto invention.
+			They come out of <strong>IPFS</strong> and the <strong>Multiformats</strong> project, and were settled around 2016–2017.
+			ATProto adopted them in 2022–2023.
+			The general story is at <a href="/content-addressing/cid/"><abbr title="Content IDentifier">CID</abbr></a>.)
+		</p>
+		<section>
+			<h1>What Is Inside a CID</h1>
+			<p>
+				In the form DRISL uses, a CID is 36 bytes: four bytes of metadata, then a 32-byte SHA-256 digest.
+			</p>
+			<figure>
+				<pre>
+  01  71  12  20   &lt;32 bytes of SHA-256 digest&gt;
+  │   │   │   │
+  │   │   │   └── digest is 32 bytes long
+  │   │   └────── hash function is SHA-256
+  │   └────────── the bytes are DRISL        (0x71)
+  └────────────── CID version 1
+			</pre>
+			</figure>
+			<p>
+				That third byte — the <strong>codec</strong> — is the one that varies.
+				There are two legal values:
+			</p>
+			<figure>
+				<table>
+					<thead>
+						<tr><th>Codec</th><th>Means</th><th>Used for</th></tr>
+					</thead>
+					<tbody>
+						<tr><td><code>0x71</code></td><td>DRISL</td><td>records, and anything else encoded as DRISL</td></tr>
+						<tr><td><code>0x55</code></td><td>raw</td><td>arbitrary bytes — a JPEG, a video, a PDF</td></tr>
+					</tbody>
+				</table>
+			</figure>
+			<p>
+				Note what <code>0x55</code> implies.
+				<mark>A CID over a JPEG has nothing to do with CBOR at all.</mark>
+				CIDs are a general mechanism; DRISL is one of the things they can point at.
+			</p>
+			<p>
+				When a CID is written as text rather than bytes, it is base32-encoded, lowercase, and prefixed with the letter <code>b</code>.
+				Which produces those long strings you have probably seen:
+			</p>
+			<figure>
+				<pre>
+  bafyreigxaqa44p6zqmu2nmfup7o3e2ux6rhckreub6vxoqbcgh5wblho3q
+  bafkreifjjcie6lypi6ny7amxnfftagclbuxndqonfipmb64f2km2devei4
+    ↑↑
+    these two characters differ — and that is the codec byte
+			</pre>
+			</figure>
+			<p>
+				<code>bafyrei…</code> means codec <code>0x71</code> — it points at DRISL.
+			</p>
+			<p>
+				<code>bafkrei…</code> means codec <code>0x55</code> — it points at raw bytes.
+			</p>
+			<p>
+				So you can tell at a glance, from the fourth character of a CID string, whether you are looking at a link to a record or a link to a file.
+				That is a genuinely handy debugging trick.
+			</p>
+		</section>
+		<section>
+			<h1>The Zero Byte</h1>
+			<p>
+				Now the strange part.
+			</p>
+			<p>
+				When a CID goes into a DRISL document, it is wrapped in tag 42 as a <em>byte string</em> — and <strong>a <code>0x00</code> byte is prepended to it</strong>.
+			</p>
+			<figure>
+				<pre>
+  d8 2a  58 25  00  01 71 12 20 &lt;32-byte digest&gt;
+  │      │      │   │
+  │      │      │   └── the CID itself, 36 bytes
+  │      │      └────── a zero byte, for no present-day reason
+  │      └───────────── major type 2 (byte string), 37 bytes
+  └──────────────────── tag 42
+			</pre>
+			</figure>
+			<p>
+				That zero byte does nothing.
+				It carries no information.
+				Every CID in every DRISL document has it, so it distinguishes nothing.
+			</p>
+			<p>
+				It is there because of <strong>multibase</strong>.
+			</p>
+			<p>
+				In the IPFS world, a CID in text form carries a one-character prefix saying which base it is written in — <code>b</code> for base32, <code>z</code> for base58, and so on.
+				The byte <code>0x00</code> is the multibase code for <q>identity</q>, meaning <q>not encoded at all, these are just the raw bytes</q>.
+			</p>
+			<p>
+				So the zero byte is the ghost of a text encoding, haunting a binary format where it has no job to do.
+			</p>
+			<p>
+				The specifications are candid about this.
+				The DAG-CBOR spec says the prefix <q>exists for historical reasons and the identity prefix <em>must not</em> be omitted.</q>
+				The DRISL spec says simply: <q>For historical reasons the null byte <code>0x00</code> is prepended to the binary CID before storing in CBOR.</q>
+			</p>
+			<p>
+				<strong>Do not leave it out.</strong>
+				Leaving it out produces a byte string that other implementations will reject — and, worse, a different hash.
+			</p>
+			<p>
+				More on tag 42 at <a href="tag-42/">Tag 42</a>.
+			</p>
+		</section>
+	</section>
+	<section>
+		<h1>A Complete Worked Example</h1>
+		<p>
+			Enough rules.
+			Let's encode something real, byte by byte, and then turn it into a CID.
+		</p>
+		<p>
+			Here is a record — an ATProto post, of the kind Bluesky stores a great many of.
+			Written as JSON, so you can read it:
 		</p>
 		<figure>
 			<pre><code>
+{
+  "$type":     "app.bsky.feed.post",
+  "text":      "Hello world!",
+  "createdAt": "2026-12-11T00:00:00.000Z",
+  "langs":     ["en"]
+}
 			</code></pre>
 		</figure>
+		<p>
+			Four fields. Three strings and an array.
+		</p>
+		<p>
+			<strong>Step one: sort the keys.</strong>
+		</p>
+		<p>
+			Not alphabetically. By length, then bytes.
+		</p>
+		<figure>
+			<pre>
+  key          length    order
+  ─────────────────────────────
+  "text"          4        1st
+  "$type"         5        2nd
+  "langs"         5        3rd
+  "createdAt"     9        4th
+			</pre>
+		</figure>
+		<p>
+			<code>"$type"</code> and <code>"langs"</code> are both 5 bytes, so those two <em>are</em> compared bytewise — and <code>$</code> (<code>0x24</code>) beats <code>l</code> (<code>0x6c</code>), so <code>"$type"</code> goes first.
+		</p>
+		<p>
+			Notice that the order we write the record in has nothing to do with the order it gets encoded in.
+			<mark>The JSON above and the bytes below are in completely different orders, and that is fine.</mark>
+		</p>
+		<p>
+			<strong>Step two: emit the bytes.</strong>
+		</p>
+		<figure>
+			<pre>
+a4                                        map, 4 pairs
+
+  64                                        text, 4 bytes
+  74 65 78 74                                 "text"
+  6c                                        text, 12 bytes
+  48 65 6c 6c 6f 20 77 6f 72 6c 64 21         "Hello world!"
+
+  65                                        text, 5 bytes
+  24 74 79 70 65                              "$type"
+  72                                        text, 18 bytes
+  61 70 70 2e 62 73 6b 79 2e                  "app.bsky."
+  66 65 65 64 2e 70 6f 73 74                  "feed.post"
+
+  65                                        text, 5 bytes
+  6c 61 6e 67 73                              "langs"
+  81                                        array, 1 item
+    62                                        text, 2 bytes
+    65 6e                                       "en"
+
+  69                                        text, 9 bytes
+  63 72 65 61 74 65 64 41 74                  "createdAt"
+  78 18                                     text, 24 bytes  ← two-byte head!
+  32 30 32 36 2d 31 32 2d 31 31 54            "2026-12-11T"
+  30 30 3a 30 30 3a 30 30 2e 30 30 30 5a      "00:00:00.000Z"
+			</pre>
+		</figure>
+		<p>
+			Walk through that once and every rule in this article shows up in it.
+		</p>
+		<p>
+			The <code>a4</code> at the top is major type 5 (map) with additional information 4 — four pairs, packed into the head byte because 4 is less than 24.
+		</p>
+		<p>
+			Every key head is <code>0x60</code> plus a length: <code>64</code> is 4, <code>65</code> is 5, <code>69</code> is 9.
+			You can read the key lengths straight off the dump without decoding anything.
+		</p>
+		<p>
+			And look at the very last head, which is the nicest accident in this example.
+			The timestamp <code>"2026-12-11T00:00:00.000Z"</code> is <strong>exactly 24 characters long</strong>.
+			Twenty-three would have fit in the head byte.
+			Twenty-four does not — so it tips over into the two-byte form, <code>78 18</code>: <q>text string, and the length is in the next byte, which is <code>0x18</code> = 24.</q>
+		</p>
+		<p>
+			That is Rule 1 (shortest form) in action.
+			<code>78 18</code> is legal; <code>79 00 18</code> would encode the same length and is forbidden.
+		</p>
+		<p>
+			Here is the whole thing as a plain dump — 90 bytes:
+		</p>
+		<figure>
+			<pre>
+00000000  a4 64 74 65 78 74 6c 48 65 6c 6c 6f 20 77 6f 72
+00000010  6c 64 21 65 24 74 79 70 65 72 61 70 70 2e 62 73
+00000020  6b 79 2e 66 65 65 64 2e 70 6f 73 74 65 6c 61 6e
+00000030  67 73 81 62 65 6e 69 63 72 65 61 74 65 64 41 74
+00000040  78 18 32 30 32 36 2d 31 32 2d 31 31 54 30 30 3a
+00000050  30 30 3a 30 30 2e 30 30 30 5a
+			</pre>
+		</figure>
+		<p>
+			The equivalent JSON, minified, is 106 bytes.
+			So DRISL is a little smaller — but that is a side benefit, not the point.
+			<mark>The point is that there is only one of it.</mark>
+		</p>
+	</section>
+	<section>
+		<h1>From Bytes to a CID</h1>
+		<p>
+			We have 90 bytes.
+			Now we can finally do the thing all of this was for.
+		</p>
+		<p>
+			<strong>Hash them.</strong>
+		</p>
+		<figure>
+			<pre>
+SHA-256( those 90 bytes )
+   = d70401ce3fd98329a6b0b47fddb26a97f44e2544940fab77402231fb60aceedc
+			</pre>
+		</figure>
+		<p>
+			<strong>Put the four metadata bytes on the front.</strong>
+		</p>
+		<figure>
+			<pre>
+01 71 12 20 d704 01ce 3fd9 8329 a6b0 b47f ddb2 6a97
+            f44e 2544 940f ab77 4022 31fb 60ac eedc
+			</pre>
+		</figure>
+		<p>
+			<strong>Write it in base32, lowercase, with a <code>b</code> in front.</strong>
+		</p>
+		<figure>
+			<pre>
+bafyreigxaqa44p6zqmu2nmfup7o3e2ux6rhckreub6vxoqbcgh5wblho3q
+			</pre>
+		</figure>
+		<p>
+			That string is the name of that record.
+		</p>
+		<p>
+			Not a name somebody assigned to it.
+			Not a name that depends on where it is stored, or who stored it, or when.
+			<mark>A name computed from the content itself, that anybody can recompute and check.</mark>
+		</p>
+		<p>
+			And now re-read the first section of this article, because this is the payoff:
+		</p>
+		<p>
+			If the key order were not fixed, the bytes would differ, so the hash would differ, so <em>the name would differ</em>.
+			The same record would have several names.
+			Links to it would break depending on which library last re-saved it.
+		</p>
+		<p>
+			Every one of those nine rules exists so that this one string comes out the same on every machine, in every language, forever.
+		</p>
+	</section>
+	<section>
+		<h1>Example Code</h1>
+		<p>
+			Here is a complete, working DRISL encoder, in Go, using nothing but the standard library.
+		</p>
+		<p>
+			It is not a finished library — it has no decoder, and no floats — but it encodes the record above, computes the CID above, and is short enough to read in full.
+		</p>
+		<p>
+			The part worth your attention is <code>func (v Map) encode</code>.
+			<mark>That is where the determinism lives.</mark>
+			Everything else is bookkeeping.
+		</p>
+		<figure>
+			<pre><code>
+package main
+
+// A minimal DRISL encoder, in a single file, using only the Go standard library.
+//
+// It is not complete — it has no decoder, and no floats — but it is enough to
+// encode an ATProto record and compute its CID, and short enough to read.
+
+import (
+	"crypto/sha256"
+	"encoding/base32"
+	"fmt"
+	"sort"
+)
+
+// A Value is anything DRISL can encode.
+type Value interface {
+	encode(dst []byte) []byte
+}
+
+type Int int64
+type Text string
+type Bytes []byte
+type Bool bool
+type Null struct{}
+type List []Value
+type Map map[string]Value
+type Link []byte // the binary bytes of a CID
+
+// head writes the "head" of a data item:
+// 3 bits of major type, then the argument in the shortest form that holds it.
+func head(dst []byte, major byte, arg uint64) []byte {
+	m := major &lt;&lt; 5
+	switch {
+	case arg &lt; 24:
+		return append(dst, m|byte(arg))
+	case arg &lt;= 0xFF:
+		return append(dst, m|24, byte(arg))
+	case arg &lt;= 0xFFFF:
+		return append(dst, m|25, byte(arg&gt;&gt;8), byte(arg))
+	case arg &lt;= 0xFFFFFFFF:
+		return append(dst, m|26, byte(arg&gt;&gt;24), byte(arg&gt;&gt;16), byte(arg&gt;&gt;8), byte(arg))
+	default:
+		dst = append(dst, m|27)
+		for shift := 56; shift &gt;= 0; shift -= 8 {
+			dst = append(dst, byte(arg&gt;&gt;shift))
+		}
+		return dst
+	}
+}
+
+func (v Int) encode(dst []byte) []byte {
+	if v &gt;= 0 {
+		return head(dst, 0, uint64(v)) // major type 0: unsigned
+	}
+	return head(dst, 1, uint64(-1-int64(v))) // major type 1: negative, stored as -1-n
+}
+
+func (v Text) encode(dst []byte) []byte {
+	return append(head(dst, 3, uint64(len(v))), v...)
+}
+
+func (v Bytes) encode(dst []byte) []byte {
+	return append(head(dst, 2, uint64(len(v))), v...)
+}
+
+func (v Bool) encode(dst []byte) []byte {
+	if v {
+		return append(dst, 0xF5) // major type 7, simple value 21
+	}
+	return append(dst, 0xF4) // major type 7, simple value 20
+}
+
+func (Null) encode(dst []byte) []byte {
+	return append(dst, 0xF6) // major type 7, simple value 22
+}
+
+func (v List) encode(dst []byte) []byte {
+	dst = head(dst, 4, uint64(len(v)))
+	for _, item := range v {
+		dst = item.encode(dst)
+	}
+	return dst
+}
+
+// Link encodes a CID: tag 42, wrapping a byte string that starts with 0x00.
+func (v Link) encode(dst []byte) []byte {
+	dst = head(dst, 6, 42)               // major type 6, tag number 42
+	dst = head(dst, 2, uint64(len(v)+1)) // major type 2, +1 for the 0x00
+	dst = append(dst, 0x00)              // the identity-multibase prefix
+	return append(dst, v...)
+}
+
+// Map is where the determinism lives: the keys get sorted before anything is written.
+func (v Map) encode(dst []byte) []byte {
+	keys := make([]string, 0, len(v))
+	for k := range v {
+		keys = append(keys, k)
+	}
+
+	// Sort by the BYTES of the encoded key, not by the Go string.
+	sort.Slice(keys, func(i, j int) bool {
+		a := Text(keys[i]).encode(nil)
+		b := Text(keys[j]).encode(nil)
+		return string(a) &lt; string(b)
+	})
+
+	dst = head(dst, 5, uint64(len(keys)))
+	for _, k := range keys {
+		dst = Text(k).encode(dst)
+		dst = v[k].encode(dst)
+	}
+	return dst
+}
+
+// Marshal encodes a value as DRISL.
+func Marshal(v Value) []byte { return v.encode(nil) }
+
+// base32 lowercase, no padding — RFC 4648, the alphabet multibase calls "b".
+var base32Lower = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadding(base32.NoPadding)
+
+// CID builds a CIDv1 over some bytes, and returns both the binary and string forms.
+//
+//	codec 0x71 = DRISL   (for anything encoded as DRISL)
+//	codec 0x55 = raw     (for arbitrary bytes, like a JPEG)
+func CID(codec byte, content []byte) (binary []byte, text string) {
+	digest := sha256.Sum256(content)
+
+	binary = append(binary,
+		0x01,  // CID version 1
+		codec, // what the bytes are
+		0x12,  // hash function: SHA-256
+		0x20,  // digest length: 32 bytes
+	)
+	binary = append(binary, digest[:]...)
+
+	return binary, "b" + base32Lower.EncodeToString(binary)
+}
+
+func main() {
+	record := Map{
+		"$type":     Text("app.bsky.feed.post"),
+		"text":      Text("Hello world!"),
+		"createdAt": Text("2026-12-11T00:00:00.000Z"),
+		"langs":     List{Text("en")},
+	}
+
+	encoded := Marshal(record)
+	_, cid := CID(0x71, encoded)
+
+	fmt.Printf("%d bytes\n", len(encoded))
+	for i := 0; i &lt; len(encoded); i += 16 {
+		end := i + 16
+		if end &gt; len(encoded) {
+			end = len(encoded)
+		}
+		fmt.Printf("%08x  % x\n", i, encoded[i:end])
+	}
+	fmt.Println()
+	fmt.Println(cid)
+}
+			</code></pre>
+		</figure>
+		<p>
+			Running it prints:
+		</p>
+		<figure>
+			<pre>
+90 bytes
+00000000  a4 64 74 65 78 74 6c 48 65 6c 6c 6f 20 77 6f 72
+00000010  6c 64 21 65 24 74 79 70 65 72 61 70 70 2e 62 73
+00000020  6b 79 2e 66 65 65 64 2e 70 6f 73 74 65 6c 61 6e
+00000030  67 73 81 62 65 6e 69 63 72 65 61 74 65 64 41 74
+00000040  78 18 32 30 32 36 2d 31 32 2d 31 31 54 30 30 3a
+00000050  30 30 3a 30 30 2e 30 30 30 5a
+
+bafyreigxaqa44p6zqmu2nmfup7o3e2ux6rhckreub6vxoqbcgh5wblho3q
+			</pre>
+		</figure>
+		<p>
+			A few things to notice.
+		</p>
+		<p>
+			<strong>The <code>head</code> function is the whole of Rule 1.</strong>
+			Twenty lines, one <code>switch</code>, and shortest-form encoding is handled for integers, string lengths, array counts, map counts and tag numbers all at once — because in CBOR they are all the same mechanism.
+		</p>
+		<p>
+			<strong>The sort comparator encodes each key before comparing.</strong>
+			That is deliberate, and it is the part people get wrong:
+		</p>
+		<figure>
+			<pre><code>
+sort.Slice(keys, func(i, j int) bool {
+	a := Text(keys[i]).encode(nil)
+	b := Text(keys[j]).encode(nil)
+	return string(a) &lt; string(b)
+})
+			</code></pre>
+		</figure>
+		<p>
+			Replace that with <code>sort.Strings(keys)</code> and the program still runs, still produces valid-looking CBOR, and produces <em>the wrong CID</em>.
+			Silently.
+			Try it — swap the two lines and watch the CID change.
+		</p>
+		<p>
+			<strong>Negative integers are two lines.</strong>
+			<code>head(dst, 1, uint64(-1-int64(v)))</code> is the whole of major type 1's strange <em>−1−n</em> representation.
+		</p>
+		<p>
+			<strong>And <code>Link</code> has the zero byte in it</strong>, with a comment, because otherwise somebody will delete it.
+		</p>
+		<p>
+			For real work, do not use this.
+			Use a library — <a href="https://github.com/hyphacoop/go-dasl">go-dasl</a> is the Go reference implementation, and there are implementations in Rust, JavaScript, Python, Java and Elixir.
+			This code is here to show you that there is no magic in it.
+		</p>
+	</section>
+	<section>
+		<h1>ATProto: A Profile of a Profile</h1>
+		<p>
+			<strong>ATProto</strong> is the biggest user of DRISL, and it is probably why you are reading this page.
+		</p>
+		<p>
+			The very short version: ATProto is the decentralized social networking protocol behind Bluesky, Blacksky, Leaflet, Tangled, WhiteWind and others.
+			Every account owns a <em>repository</em> — a signed, content-addressed collection of all its public records.
+			Those records are DRISL.
+		</p>
+		<p>
+			That is as much ATProto as this page will explain.
+			The full story is at <a href="/atproto/">AT-Protocol (<abbr title="AT-Protocol">ATProto</abbr>)</a>, and specifically <a href="/atproto/record/">ATProto Record</a>.
+		</p>
+		<p>
+			What matters <em>here</em> is that ATProto does not use DRISL as-is.
+		</p>
+		<p>
+			<mark>ATProto is a profile of DRISL, exactly as DRISL is a profile of CBOR.</mark>
+			Same move, applied a second time.
+			It takes a few more things away.
+		</p>
+		<section>
+			<h1>What ATProto Takes Away</h1>
+			<p>
+				<strong>No floats. At all.</strong>
+			</p>
+			<p>
+				DRISL permits floating-point numbers, as long as they are 64-bit and not one of the strange ones.
+				ATProto forbids them entirely.
+				Its data model has no float type — the specification's own table lists <code>float</code> with the note <q>not allowed in atproto</q>.
+			</p>
+			<p>
+				If you need a non-integer number in an ATProto record, you encode it as a string, or as bytes, and interpret it yourself.
+			</p>
+			<p>
+				<strong>Integers are signed and 64-bit.</strong>
+			</p>
+			<p>
+				CBOR integers run from −2<sup>64</sup> to 2<sup>64</sup>−1.
+				ATProto narrows that to a signed 64-bit range.
+			</p>
+			<p>
+				And it adds a <em>recommendation</em> on top, which is not a rule but which you should follow: keep integers within <strong>53 bits</strong>.
+				Why 53? Because that is where JavaScript's <code>Number</code> stops being able to represent every integer exactly, and a great deal of the software reading these records is JavaScript.
+			</p>
+			<p>
+				<strong>Only two CID codecs, one hash, one text encoding.</strong>
+			</p>
+			<p>
+				ATProto calls this its <q>blessed</q> CID format:
+			</p>
+			<ul>
+				<li>CID version 1 only — no legacy CIDv0</li>
+				<li>codec <code>0x71</code> (DRISL) for records, or <code>0x55</code> (raw) for blobs — nothing else</li>
+				<li>SHA-256 only, 32-byte digest</li>
+				<li>binary inside DRISL; base32-lowercase with a <code>b</code> prefix everywhere else</li>
+			</ul>
+			<p>
+				<strong>Field names starting with <code>$</code> are reserved.</strong>
+			</p>
+			<p>
+				<code>$type</code>, <code>$link</code>, <code>$bytes</code> belong to the protocol.
+				Applications are told not to invent their own, and implementations are told to ignore <code>$</code> fields they do not recognize.
+			</p>
+		</section>
+		<section>
+			<h1>What ATProto Adds Around It</h1>
+			<p>
+				ATProto also defines a <strong>JSON</strong> form of the same data model, for HTTP APIs.
+				This is not part of DRISL, but it is the thing most people meet first, so it is worth knowing how the two line up.
+			</p>
+			<figure>
+				<table>
+					<thead>
+						<tr><th>Type</th><th>In JSON</th><th>In DRISL</th></tr>
+					</thead>
+					<tbody>
+						<tr><td>string</td><td><code>"hello"</code></td><td>major type 3</td></tr>
+						<tr><td>integer</td><td><code>42</code></td><td>major type 0 / 1</td></tr>
+						<tr><td>bytes</td><td><code>{"$bytes": "&lt;base64&gt;"}</code></td><td>major type 2</td></tr>
+						<tr><td>link</td><td><code>{"$link": "bafyrei…"}</code></td><td>tag 42</td></tr>
+						<tr><td>float</td><td colspan="2"><em>not allowed</em></td></tr>
+					</tbody>
+				</table>
+			</figure>
+			<p>
+				<strong>And here is the thing to hold on to:</strong>
+			</p>
+			<p>
+				<mark>The JSON form is explicitly <em>not</em> deterministic.</mark>
+			</p>
+			<p>
+				ATProto does not require JSON keys to be sorted, and does not define a canonical JSON at all.
+				Its specification says plainly that <q>only DRISL-CBOR is used as a byte-reproducible representation.</q>
+			</p>
+			<p>
+				So JSON is for talking.
+				DRISL is for signing.
+				When a record is hashed or signed, it is converted to the data model and re-encoded as DRISL first — you cannot hash the JSON you received and expect to get the right answer.
+			</p>
+			<p>
+				(If you have used IPLD, note that this is <em>not</em> DAG-JSON.
+				DAG-JSON spells a link as <code>{"/": "bafy…"}</code>; ATProto deliberately chose <code>$link</code> instead, on the grounds that a field named <code>/</code> confuses everybody.)
+			</p>
+		</section>
+		<section>
+			<h1>Where the Determinism Actually Pays Off</h1>
+			<p>
+				All nine rules exist to buy one thing, and in ATProto you can see exactly what it bought.
+			</p>
+			<p>
+				Each account's repository is a <strong>Merkle Search Tree</strong> of its records, and the root of that tree is covered by a <strong>commit</strong> — a small DRISL object:
+			</p>
+			<figure>
+				<pre><code>
+{
+  "did":     "did:plc:…",        the account
+  "version": 3,                  the repo format version
+  "data":    &lt;link&gt;,             the root of the tree of records
+  "rev":     "3lk2…",            a monotonically increasing revision
+  "prev":    null,               legacy; essentially always null
+  "sig":     &lt;bytes&gt;             the signature
+}
+				</code></pre>
+			</figure>
+			<p>
+				And the signing procedure is:
+			</p>
+			<ol>
+				<li>Fill in every field <em>except</em> <code>sig</code>.</li>
+				<li>Encode that object as DRISL.</li>
+				<li>SHA-256 the bytes.</li>
+				<li>Sign the raw hash with the account's signing key.</li>
+				<li>Put the signature in <code>sig</code>.</li>
+			</ol>
+			<p>
+				Step 2 is the one that matters.
+			</p>
+			<p>
+				<strong>If DRISL were not deterministic, step 2 would produce different bytes on different machines, and the signature produced in step 4 would verify on some of them and not others.</strong>
+			</p>
+			<p>
+				And because the commit covers the root of the tree, and each tree node covers the CIDs of the nodes below it, and each leaf covers the CID of a record — <mark>one signature, on 32 bytes, vouches for every record in the account.</mark>
+			</p>
+			<p>
+				That is the payoff.
+				That is why anybody went to the trouble.
+			</p>
+			<p>
+				It is also what makes an ATProto account <em>portable</em>: you can export the whole repository, carry it to a different server, and the new server can verify every byte of it without trusting the old one.
+			</p>
+		</section>
+	</section>
+	<section>
+		<h1>Where DRISL Came From</h1>
+		<p>
+			A little history, because the names are confusing and knowing the order they happened in helps.
+		</p>
+		<p>
+			<strong>2014–2015.</strong> Juan Benet publishes the IPFS whitepaper and founds Protocol Labs. IPFS needs a way to name data by its content.
+		</p>
+		<p>
+			<strong>~2016–2017.</strong> The <strong>Multiformats</strong> project, and then the <strong><abbr title="Content IDentifier">CID</abbr></strong>, come out of the IPFS specification discussions.
+			CIDv0 was SHA-256 and base58 and nothing else; CIDv1 added the explicit version, codec and base prefix that we picked apart earlier.
+		</p>
+		<p>
+			<strong>Around the same time.</strong> <strong>IPLD</strong> defines <strong>DAG-CBOR</strong> — CBOR plus determinism plus tag-42 links — as the codec for structured, linked, content-addressed data.
+		</p>
+		<p>
+			<strong>2022–2023.</strong> The Bluesky team designs ATProto, and picks CIDs and DAG-CBOR off the shelf.
+			Not because they wanted IPFS, but because they wanted three specific things: content verification, Merkle-tree repositories under a single signature, and account portability.
+			The IPFS ecosystem already had working tooling for all three.
+		</p>
+		<p>
+			<strong>2025.</strong> <strong>DASL</strong> appears, and DAG-CBOR gets re-specified as <strong><abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr></strong>.
+		</p>
+		<section>
+			<h1>DASL</h1>
+			<p>
+				<strong>DASL</strong> stands for <strong>Data-Addressed Structures &amp; Links</strong>.
+				It describes itself as <q>a small set of simple, standard primitives for working with content-addressed, linked data.</q>
+			</p>
+			<p>
+				DRISL is one spec in that family. The others include:
+			</p>
+			<figure>
+				<table>
+					<thead>
+						<tr><th>Spec</th><th>What it is</th></tr>
+					</thead>
+					<tbody>
+						<tr><td><strong><abbr title="Content IDentifier">CID</abbr></strong></td><td>the content identifier format</td></tr>
+						<tr><td><strong><abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr></strong></td><td>deterministic CBOR — this article</td></tr>
+						<tr><td><strong><abbr title="Content-Addressable aRchives">CAR</abbr></strong></td><td>Content-Addressable aRchives — many blocks in one stream</td></tr>
+						<tr><td><strong>STAR</strong></td><td>STreaming ARchives</td></tr>
+						<tr><td><strong>MASL</strong></td><td>Metadata for Arbitrary Structures &amp; Links</td></tr>
+						<tr><td><strong>BDASL</strong></td><td>Big DASL — hashing large files with streaming verification</td></tr>
+						<tr><td><strong>RASL</strong></td><td>Retrieval of Arbitrary Structures &amp; Links — a URL scheme and an HTTP fetch</td></tr>
+						<tr><td><strong>FISL</strong></td><td>Finding Internet Structures &amp; Links — mapping CIDs to locations</td></tr>
+					</tbody>
+				</table>
+			</figure>
+			<p>
+				(More at <a href="/dasl/"><abbr title="Data-Addressed Structures &amp; Links">DASL</abbr></a>.)
+			</p>
+			<p>
+				The design philosophy is stated as <q>small, orthogonal specs that compose into larger wholes</q> — which is, more or less, a direct response to the thing people find hard about IPLD.
+			</p>
+			<p>
+				The editors of the DRISL specification are <strong>Robin Berjon</strong> and <strong>Juan <q>Bumblefudge</q> Caballero</strong>.
+				The family is governed by a small group of <q>Core Stewards</q> — the two editors plus <strong>Michelle Lee</strong> — with a published process and maturity levels running Proposed → Hot New Stuff → Stabilising → Stable.
+				DRISL is marked <strong>Stable</strong>, which means <q>tested, deployed, and not expected to change.</q>
+			</p>
+			<p>
+				There is a thread of irony worth noting: the work is funded by the <strong>IPFS Foundation</strong>, by way of the Open Impact Foundation, with implementation work by <strong>Hypha</strong>.
+				DASL is not a rejection of IPFS.
+				It is IPFS's own people writing down the useful parts in a form you can adopt without adopting IPFS.
+			</p>
+			<p>
+				As the DASL documentation puts it:
+			</p>
+			<blockquote>
+				<p>
+					DASL components are designed to be small and to the extent possible self-contained. Because of that, despite having roots in IPFS, no DASL component depends on traditional IPFS implementations.
+				</p>
+			</blockquote>
+			<p>
+				The go-dasl README is blunter: <q>It's a distillation of the IPFS specs like CID and DAG-CBOR.</q>
+			</p>
+			<p>
+				And Nick Gerakines, writing about ATProto specifically, puts the relationship in one line: <q>DASL is the formalization of the constraints ATProtocol already enforced in practice.</q>
+			</p>
+			<p>
+				That is a fair summary of the whole exercise.
+				Nothing was invented.
+				Something that was already true got written down properly.
+			</p>
+		</section>
+		<section>
+			<h1>A Note on the Drafts Underneath</h1>
+			<p>
+				One thing you will notice if you follow DRISL's references down.
+			</p>
+			<p>
+				DRISL is defined as a subset of <strong>CBOR::Core</strong> (<code>draft-rundgren-cbor-core</code>), and its tag-42 rules come from <strong>CBOR/c-42</strong> (<code>draft-caballero-cbor-cborc42</code>).
+				Both of those are <strong>Internet-Drafts</strong>, and as of this writing both have <em>expired</em>.
+			</p>
+			<p>
+				That sounds alarming, and mostly is not.
+			</p>
+			<p>
+				An Internet-Draft expires on a six-month timer, automatically, whether or not a single person ever objected to a word in it.
+				Expiry is a calendar event, not a verdict.
+				CBOR::Core is on its twenty-fifth revision and is widely implemented.
+				RFC 8949 — the actual standard underneath everything — is <strong>STD 94</strong> and is not going anywhere.
+			</p>
+			<p>
+				What it does mean is practical rather than alarming: if you are implementing DRISL from the specifications, <mark>do not expect every rule to be in one document.</mark>
+				The DRISL spec is short because it defers most of its requirements upward with the sentence <q>All other requirements are as CBOR/c.</q>
+				You will be reading at least three documents.
+			</p>
+			<p>
+				There is a test suite, which is the better answer in practice: <a href="https://hyphacoop.github.io/dasl-testing/">hyphacoop.github.io/dasl-testing</a>.
+				Run your implementation against it rather than against your reading of the prose.
+			</p>
+		</section>
+	</section>
+	<section>
+		<h1>What Goes Wrong in Practice</h1>
+		<p>
+			A canonical encoding is only canonical if everybody obeys it.
+		</p>
+		<p>
+			They do not.
+		</p>
+		<p>
+			This is the part that bites people, so it is worth being specific.
+			The DAG-CBOR specification itself documents how lax the major implementations are, and the list is not reassuring:
+		</p>
+		<ul>
+			<li>
+				The main JavaScript implementation enforces shortest-form integers and lengths, but <strong>does not enforce map key ordering</strong>, and does not enforce float sizes.
+			</li>
+			<li>
+				The legacy JavaScript implementation enforces nothing on decode, encodes floats in the smallest form (which DRISL forbids), and accepts NaN and Infinity.
+			</li>
+			<li>
+				Two of the major Go implementations enforce nothing on decode and accept NaN and Infinity.
+			</li>
+			<li>
+				One Go library sorts map keys with <code>sort.Strings()</code>, which is the wrong order.
+			</li>
+		</ul>
+		<p>
+			The specification even <em>permits</em> this, explicitly allowing decoders to <q>relax strictness requirements by default</q> because of data that already exists in the wild.
+		</p>
+		<p>
+			So two practical warnings.
+		</p>
+		<p>
+			<strong>One: a decoder accepting your bytes does not mean your bytes are right.</strong>
+			You can write non-conformant DRISL, have every library you test against read it happily, and only discover the problem when a hash does not match somewhere downstream — which is to say, at the worst possible moment, far away from the cause.
+			<mark>Test against the test suite, not against a decoder.</mark>
+		</p>
+		<p>
+			<strong>Two: round-tripping is not safe.</strong>
+			Decode a record with a lax library and re-encode it, and you may get different bytes than you started with — and therefore a different CID, and therefore a broken signature.
+			If you need to preserve a record's identity, <em>keep the original bytes</em>.
+			ATProto's repository specification says exactly this about CIDs read from the tree: keep the ones you read, generate new ones only in the blessed format.
+		</p>
+		<section>
+			<h1>And a Security Warning</h1>
+			<p>
+				DRISL is a format for data you received from strangers.
+			</p>
+			<p>
+				A CBOR document is a handful of bytes that can tell your parser to allocate four gigabytes, or to recurse ten thousand levels deep.
+				Both specifications call this out.
+				ATProto's data model spec says there are <q>a number of resource-consumption attacks possible when parsing untrusted CBOR content</q>, and its repository spec is more specific, recommending:
+			</p>
+			<ul>
+				<li>a maximum object size</li>
+				<li>a maximum recursion depth</li>
+				<li>a memory budget for the whole parse</li>
+			</ul>
+			<p>
+				Note that a length field says how many bytes <em>claim</em> to follow.
+				A hostile document can say <code>1b ff ff ff ff ff ff ff ff</code> — a string of 18 quintillion bytes — in nine bytes.
+				<mark>Never allocate based on a length field before checking that the bytes are actually there.</mark>
+			</p>
+		</section>
+	</section>
+	<section>
+		<h1>In Summary</h1>
+		<ol>
+			<li>
+				<strong>Structured data has no hash</strong> — only a particular <em>writing down</em> of it does. A deterministic encoding fixes that by allowing exactly one writing down.
+			</li>
+			<li>
+				<strong><abbr title="Concise Binary Object Representation">CBOR</abbr></strong> is JSON's data model in binary, plus raw bytes and tags. It is RFC 8949, an Internet Standard.
+			</li>
+			<li>
+				<strong><abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr> is a <em>profile</em> of CBOR</strong> — it adds nothing and only takes away, so all DRISL is valid CBOR but not the reverse.
+			</li>
+			<li>
+				<strong>It takes away nine things:</strong> non-shortest encodings, indefinite lengths, non-string map keys, unsorted keys, duplicate keys, short and strange floats, simple values other than <code>true</code>/<code>false</code>/<code>null</code>, every tag but 42, and anything after the first document.
+			</li>
+			<li>
+				<strong>Map keys sort by length first</strong>, then bytewise — which is the same thing as sorting the encoded keys bytewise, because the head byte carries the length. So <code>"text"</code> comes before <code>"$type"</code>.
+			</li>
+			<li>
+				<strong>Tag 42 holds a <abbr title="Content IDentifier">CID</abbr></strong>, with a vestigial <code>0x00</code> byte in front of it that you must not omit.
+			</li>
+			<li>
+				<strong>DRISL <em>is</em> DAG-CBOR</strong>, re-specified without the IPLD dependency. Same codec <code>0x71</code>, same bytes, better document.
+			</li>
+			<li>
+				<strong>ATProto is a profile of DRISL</strong> — same move again. No floats at all, signed 64-bit integers, and one blessed CID format.
+			</li>
+			<li>
+				<strong>The point of all of it</strong> is that an account's entire repository can be vouched for by one signature over 32 bytes, and anybody can check it without trusting anybody.
+			</li>
+		</ol>
 	</section>
 	<section>
 		<h1>Index</h1>
-		<!-- section>
+		<section>
 			<h1>A</h1>
-		</section -->
+			<ul>
+				<li><a href="/atproto/">AT-Protocol (<abbr title="AT-Protocol">ATProto</abbr>)</a></li>
+			</ul>
+		</section>
 		<!-- section>
 			<h1>B</h1>
 		</section -->
-		<!-- section>
+		<section>
 			<h1>C</h1>
-		</section -->
-		<!-- section>
+			<ul>
+				<li><a href="cbor/"><abbr title="Concise Binary Object Representation">CBOR</abbr>: How <abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr> Uses It</a></li>
+				<li><a href="/content-addressing/cid/">Content IDentifier (<abbr title="Content IDentifier">CID</abbr>)</a></li>
+			</ul>
+		</section>
+		<section>
 			<h1>D</h1>
-		</section -->
+			<ul>
+				<li><a href="dag-cbor/">DAG-CBOR (and How It Relates to <abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr>)</a></li>
+				<li><a href="/dasl/">Data-Addressed Structures &amp; Links (<abbr title="Data-Addressed Structures &amp; Links">DASL</abbr>)</a></li>
+				<li><a href="rules/">Deterministic Encoding Rules</a></li>
+			</ul>
+		</section>
 		<!-- section>
 			<h1>E</h1>
 		</section -->
-		<!-- section>
+		<section>
 			<h1>F</h1>
-		</section -->
+			<ul>
+				<li><a href="why-no-floats/">Floats — Why <abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr> Is Nervous About Them</a></li>
+			</ul>
+		</section>
 		<!-- section>
 			<h1>G</h1>
 		</section -->
@@ -95,33 +1851,52 @@
 		<!-- section>
 			<h1>K</h1>
 		</section -->
-		<!-- section>
+		<section>
 			<h1>L</h1>
-		</section -->
-		<!-- section>
+			<ul>
+				<li><a href="tag-42/">Links (Tag 42)</a></li>
+			</ul>
+		</section>
+		<section>
 			<h1>M</h1>
-		</section -->
+			<ul>
+				<li><a href="map-key-ordering/">Map Key Ordering</a></li>
+			</ul>
+		</section>
 		<!-- section>
 			<h1>N</h1>
 		</section -->
 		<!-- section>
 			<h1>O</h1>
 		</section -->
-		<!-- section>
+		<section>
 			<h1>P</h1>
-		</section -->
+			<ul>
+				<li><a href="profile/">Profile (What a <q>Profile</q> Is)</a></li>
+			</ul>
+		</section>
 		<!-- section>
 			<h1>Q</h1>
 		</section -->
-		<!-- section>
+		<section>
 			<h1>R</h1>
-		</section -->
-		<!-- section>
+			<ul>
+				<li><a href="rules/">Rules (The <abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr> Rules)</a></li>
+			</ul>
+		</section>
+		<section>
 			<h1>S</h1>
-		</section -->
-		<!-- section>
+			<ul>
+				<li><a href="rules/">Shortest Form</a></li>
+				<li><a href="map-key-ordering/">Sorting Map Keys</a></li>
+			</ul>
+		</section>
+		<section>
 			<h1>T</h1>
-		</section -->
+			<ul>
+				<li><a href="tag-42/">Tag 42</a></li>
+			</ul>
+		</section>
 		<!-- section>
 			<h1>U</h1>
 		</section -->
@@ -137,22 +1912,45 @@
 		<!-- section>
 			<h1>Y</h1>
 		</section -->
-		<!-- section>
+		<section>
 			<h1>Z</h1>
-		</section -->
+			<ul>
+				<li><a href="tag-42/">Zero Byte (the <code>0x00</code> Before a <abbr title="Content IDentifier">CID</abbr>)</a></li>
+			</ul>
+		</section>
 	</section>
 	<section>
 		<h1>See Also</h1>
 		<ul>
-			<li><a href="/atproto/"><abbr title="AT-Protocol">ATProto</abbr></a></li>
 			<li><a href="/cbor/"><abbr title="Concise Binary Object Representation">CBOR</abbr></a></li>
 			<li><a href="/content-addressing/">Content Addressing</a></li>
+			<li><a href="/content-addressing/cid/">Content IDentifier (<abbr title="Content IDentifier">CID</abbr>)</a></li>
+			<li><a href="/dasl/">Data-Addressed Structures &amp; Links (<abbr title="Data-Addressed Structures &amp; Links">DASL</abbr>)</a></li>
 		</ul>
 	</section>
 	<section>
 		<h1>Also See Also</h1>
 		<ul>
+			<li><a href="/atproto/">AT-Protocol (<abbr title="AT-Protocol">ATProto</abbr>)</a></li>
+			<li><a href="/atproto/record/">ATProto Record</a></li>
+			<li><a href="/atproto/lexicon/">ATProto Lexicon</a></li>
+			<li><a href="/atproto/service/pds/">ATProto Personal Data Server (<abbr title="Personal Data Server">PDS</abbr>)</a></li>
+			<li><a href="/json-ld/">JSON-LD</a></li>
 			<li><a href="/open-social-web/">Open Social Web</a></li>
+		</ul>
+	</section>
+	<section>
+		<h1>Further Reading</h1>
+		<ul>
+			<li><a href="https://dasl.ing/drisl.html">DRISL</a> — the specification</li>
+			<li><a href="https://dasl.ing/">DASL</a> — the spec family DRISL belongs to</li>
+			<li><a href="https://dasl.ing/cid.html">DASL CID</a> — the content identifier specification</li>
+			<li><a href="https://www.rfc-editor.org/rfc/rfc8949.html">RFC 8949</a> — CBOR itself (STD 94)</li>
+			<li><a href="https://ipld.io/specs/codecs/dag-cbor/spec/">DAG-CBOR</a> — the older specification of the same format</li>
+			<li><a href="https://atproto.com/specs/data-model">ATProto Data Model</a> — how ATProto narrows DRISL</li>
+			<li><a href="https://atproto.com/specs/repository">ATProto Repository</a> — what the determinism is for</li>
+			<li><a href="https://hyphacoop.github.io/dasl-testing/">DASL test suite</a> — test against this, not against a decoder</li>
+			<li><a href="https://github.com/hyphacoop/go-dasl">go-dasl</a> — the Go reference implementation</li>
 		</ul>
 	</section>
 	<footer>
