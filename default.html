@@ -186,28 +186,40 @@
 				But, at a JSON level they are considered the same.
 			</p>
 			<p>
-				In JSON, the order of the keys in an object carries no meaning.
-				The order is not <em>part of the data</em>.
-				Hand both of those to any JSON parser ever written and you get back the same two fields holding the same two values.
+				In JSON, the order of the keys in an object is irrelevant, isn't meaningful, and doesn't matter.
+				The order is not <em>part of the information</em>.
+				If you give both of those to any JSON parser ever written and you get back the same two fields holding the same two values.
 				A program that behaved differently depending on which one it received would be considered <em>broken</em>.
 			</p>
 			<p>
-				And key order is only one of the ways this happens.
+				And, key order is only one of the ways this happens.
 				Whitespace is another — JSON does not care how much of it there is, or where you put it.
 			</p>
 			<p>
-				So all four of these are the same file, too:
+				So all four of the following are different files, they are the same JSON file:
 			</p>
 			<figure>
-				<pre>
-{"text": "Hello world!", "langs": ["en"]}
-{"langs": ["en"], "text": "Hello world!"}
+				<pre><code>
 {"text":"Hello world!","langs":["en"]}
+				</code></pre>
+			</figure>
+			<figure>
+				<pre><code>
+{"text": "Hello world!",  "langs": ["en"]}
+				</code></pre>
+			</figure>
+			<figure>
+				<pre><code>
+{"langs": ["en"], "text": "Hello world!"}
+				</code></pre>
+			</figure>
+			<figure>
+				<pre><code>
 {
   "text" : "Hello world!",
   "langs": [ "en" ]
 }
-				</pre>
+				</code></pre>
 			</figure>
 			<p>
 				Four files.
@@ -215,7 +227,7 @@
 				<em>Four different SHA-256 digests.</em>
 			</p>
 			<p>
-				<em>One</em> piece of data.
+				<em>One</em> piece of information.
 			</p>
 			<p>
 				<mark>That is the difference. With a JPEG we treat the file as <em>just bytes</em>. With JSON we do not.</mark>
