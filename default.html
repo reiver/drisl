@@ -300,7 +300,7 @@
 			<strong><abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr></strong> is a <strong>deterministic encoding</strong>.
 			<strong><abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr></strong> is a <strong>canonical encoding</strong>.
 			</mark>
-			Although, <strong><abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr></strong> also has you convert the JSON information to <strong><abbr title="Concise Binary Object Representation">CBOR</abbr></strong> (rather than leave it as JSON).
+			<strong><abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr></strong> is a rule about <strong><abbr title="Concise Binary Object Representation">CBOR</abbr></strong>, not about JSON — so <strong>ATProto</strong> has the JSON information converted to <strong><abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr></strong> style <strong><abbr title="Concise Binary Object Representation">CBOR</abbr></strong> in a very special way that will be discussed later.
 			Although, it is probably more precise to say:
 			<mark><strong><abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr></strong> is such a rule, applied to <strong><abbr title="Concise Binary Object Representation">CBOR</abbr></strong></mark>.
 		</p>
@@ -1650,6 +1650,36 @@ sort.Slice(keys, func(i, j int) bool {
 				So JSON is for talking.
 				DRISL is for signing.
 				When a record is hashed or signed, it is converted to the data model and re-encoded as DRISL first — you cannot hash the JSON you received and expect to get the right answer.
+			</p>
+			<p>
+				And this is the <q>very special way</q> promised earlier.
+			</p>
+			<p>
+				Converting that JSON to <strong><abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr></strong> is <em>not</em> a matter of running a JSON-to-<abbr title="Concise Binary Object Representation">CBOR</abbr> converter over it.
+			</p>
+			<p>
+				Look at the <code>link</code> row of that table again.
+			</p>
+			<p>
+				In JSON, a link is <code>{"$link": "bafyrei…"}</code> — an <em>object</em>, with one key, holding a <em>string</em>.
+				In <strong><abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr></strong>, a link is tag 42 wrapped around <em>binary</em>.
+			</p>
+			<p>
+				Those are not the same shape.
+			</p>
+			<p>
+				So the JSON has to be parsed into the <strong>data model</strong> first — where <code>{"$link": …}</code> becomes an actual link, and <code>{"$bytes": …}</code> becomes actual bytes — and only then encoded as <strong><abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr></strong>.
+			</p>
+			<p>
+				<mark>Convert the JSON naively and you get a <abbr title="Concise Binary Object Representation">CBOR</abbr> map containing the <em>string</em> <code>"bafyrei…"</code> under a key named <code>$link</code>.</mark>
+			</p>
+			<p>
+				That is valid <abbr title="Concise Binary Object Representation">CBOR</abbr>.
+				It is valid <strong><abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr></strong>.
+				It is the wrong <em>digest</em>.
+			</p>
+			<p>
+				And nothing will tell you.
 			</p>
 			<p>
 				(If you have used IPLD, note that this is <em>not</em> DAG-JSON.
