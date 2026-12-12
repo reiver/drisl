@@ -1,0 +1,940 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en" vocab="https://schema.org/" typeof="TechArticle" class="article">
+<head>
+<meta charset="utf-8" />
+<link rel="stylesheet" href="/text-readability/readmode.css" />
+<title>CBOR: How DRISL Uses It</title>
+<meta name="author" content="Charles Iliya Krempeaux" />
+<meta name="category" content="atproto" />
+<meta name="category" content="cbor" />
+<meta name="category" content="cbor core" />
+<meta name="category" content="concise binary object representation" />
+<meta name="category" content="dag-cbor" />
+<meta name="category" content="deterministic encoding" />
+<meta name="category" content="drisl" />
+<meta name="category" content="rfc 8949" />
+</head>
+<body>
+<nav class="breadcrumbs" aria-label="Breadcrumb">
+	<ol>
+		<li><a href="/">Home</a></li>
+		<li><a href="../"><abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr></a></li>
+		<li><a href="./" aria-current="page"><abbr title="Concise Binary Object Representation">CBOR</abbr></a></li>
+	</ol>
+</nav>
+
+<main>
+<article>
+	<header>
+		<hgroup>
+			<h1 property="headline"><abbr title="Concise Binary Object Representation">CBOR</abbr>: How <abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr> Uses It</h1>
+			<p>
+				which parts of <abbr title="Concise Binary Object Representation">CBOR</abbr> survive the profile, which do not, and the exact bytes involved
+			</p>
+		</hgroup>
+		<p>
+			by <a href="https://reiver.link/">Charles Iliya Krempeaux</a>
+		</p>
+	</header>
+	<p>
+		<strong>This is not a general guide to <abbr title="Concise Binary Object Representation">CBOR</abbr>.</strong>
+		For that, see <a href="/cbor/"><abbr title="Concise Binary Object Representation">CBOR</abbr></a>.
+	</p>
+	<p>
+		This page is narrower.
+		It is about <strong><abbr title="Concise Binary Object Representation">CBOR</abbr> as <abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr> uses it</strong> — which of CBOR's features survive the profile, which do not, and what the surviving ones look like as bytes.
+	</p>
+	<p>
+		If you have not read <a href="../"><abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr></a> yet, start there.
+		This page assumes you know what a major type is and why determinism matters.
+	</p>
+	<p>
+		What follows is reference material.
+		It is meant to be the page you have open in another tab while you are writing an encoder.
+	</p>
+	<section>
+		<h1>Four Levels of <q>Correct</q></h1>
+		<p>
+			Before any of the detail, there is a distinction that will save you a great deal of confusion.
+		</p>
+		<p>
+			<q>Is this CBOR correct?</q> is not one question.
+			It is <em>four</em>.
+		</p>
+		<p>
+			RFC 8949 defines three of them, and is careful about it.
+			<abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr> adds a fourth, slotted in near the end.
+		</p>
+		<figure>
+			<table>
+				<thead>
+					<tr>
+						<th>Level</th>
+						<th>Asks</th>
+						<th>Who enforces it</th>
+					</tr>
+				</thead>
+				<tbody>
+					<tr>
+						<td><strong>well-formed</strong></td>
+						<td>Can this byte sequence be parsed as CBOR at all?</td>
+						<td>every CBOR decoder, always</td>
+					</tr>
+					<tr>
+						<td><strong>valid</strong></td>
+						<td>Does the parsed result make sense?</td>
+						<td>optional in CBOR</td>
+					</tr>
+					<tr>
+						<td><strong>deterministic</strong></td>
+						<td>Is this <em>the one</em> encoding of this data?</td>
+						<td><abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr></td>
+					</tr>
+					<tr>
+						<td><strong>expected</strong></td>
+						<td>Is this the data my application wanted?</td>
+						<td>your application (in ATProto: the Lexicon)</td>
+					</tr>
+				</tbody>
+			</table>
+		</figure>
+		<p>
+			RFC 8949 calls these <q>a hierarchy of layers of acceptability</q>.
+			Let's take them one at a time, because each failure looks different and gets caught in a different place.
+		</p>
+		<section>
+			<h1>Well-Formed</h1>
+			<p>
+				A data item is <strong>well-formed</strong> if, in RFC 8949's words, it <q>follows the syntactic structure of CBOR</q> — and has no leftover bytes on the end.
+			</p>
+			<p>
+				This is the floor.
+				RFC 8949 is blunt about it: a decoder <q>MUST NOT return a decoded data item</q> when the input is not well-formed.
+			</p>
+			<p>
+				Things that are not well-formed:
+			</p>
+			<figure>
+				<pre>
+  1c            additional information 28 — reserved
+  5f 20 ff      an indefinite byte string whose chunk is an integer
+  ff            a break with nothing to break out of
+  82 01         an array that says 2 items and supplies 1
+			</pre>
+			</figure>
+			<p>
+				Nothing clever is happening here.
+				These are not CBOR.
+			</p>
+		</section>
+		<section>
+			<h1>Valid</h1>
+			<p>
+				A data item is <strong>valid</strong> if it is well-formed <em>and</em> <q>follows the semantic restrictions that apply to CBOR data items</q>.
+			</p>
+			<p>
+				<mark>This is the interesting layer, because <q>well-formed but invalid</q> is a real and common state.</mark>
+				The bytes parse. The result is nonsense.
+			</p>
+			<p>
+				RFC 8949 names exactly two basic validity errors:
+			</p>
+			<ul>
+				<li>
+					<strong>Duplicate keys in a map.</strong>
+					The spec says a map with duplicate keys <q>may be well-formed, but it is not valid, and thus it causes indeterminate decoding.</q>
+				</li>
+				<li>
+					<strong>Invalid UTF-8 in a text string.</strong>
+					<q>A string containing an invalid UTF-8 sequence is well-formed but invalid.</q>
+				</li>
+			</ul>
+			<p>
+				Plus two more for tags: the wrong <em>type</em> inside a tag (a bignum tag wrapped around something that is not a byte string), and the wrong <em>value</em> inside a tag (the text <code>"yesterday"</code> inside a tag 0, which is supposed to hold an RFC 3339 timestamp).
+			</p>
+			<p>
+				Here is the part that matters for your implementation.
+				<strong>CBOR does not require anybody to check any of this.</strong>
+				RFC 8949 says so directly, and gives the reason:
+			</p>
+			<blockquote>
+				<p>
+					Since some of the processing needed for validity checking may have an appreciable cost (in particular with duplicate detection for maps), support of validity checking is not a requirement placed on all CBOR decoders.
+				</p>
+			</blockquote>
+			<p>
+				So a general-purpose CBOR library may hand you a map with two identical keys and say nothing.
+				RFC 8949 even lists three permitted behaviours for duplicates — reject, pass everything through, or silently drop some — and asks only that a decoder <em>document</em> which one it does.
+			</p>
+			<p>
+				<mark><abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr> removes that choice.</mark>
+				Duplicate keys must be rejected. There is no option three.
+			</p>
+		</section>
+		<section>
+			<h1>Deterministic</h1>
+			<p>
+				This is the layer <abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr> adds, and the only one of the four that is about <em>bytes</em> rather than meaning.
+			</p>
+			<p>
+				A document can be perfectly well-formed, perfectly valid, and still wrong — because it is not the <em>one</em> permitted spelling.
+			</p>
+			<figure>
+				<pre>
+  a2 61 62 01 61 61 00
+
+  well-formed?  yes
+  valid?        yes — two distinct string keys, no duplicates
+  deterministic? NO — "b" comes before "a"
+			</pre>
+			</figure>
+			<p>
+				Every CBOR library on Earth will decode that happily, and hand you <code>{"b": 1, "a": 0}</code>, and nothing will be wrong with the result.
+			</p>
+			<p>
+				It is still not DRISL.
+			</p>
+			<p>
+				<strong>And this is the failure mode that hurts</strong>, because nothing complains.
+				You find out later, when a <em>digest</em> does not match.
+			</p>
+		</section>
+		<section>
+			<h1>Expected</h1>
+			<p>
+				The last layer is not CBOR's problem at all.
+			</p>
+			<p>
+				A record can be well-formed, valid and deterministic, and still be a <code>app.bsky.feed.post</code> with no <code>text</code> field.
+				Nothing in CBOR or <abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr> knows or cares.
+			</p>
+			<p>
+				In ATProto that layer is the <a href="/atproto/lexicon/">Lexicon</a>.
+				In your application it is whatever schema you have.
+			</p>
+			<p>
+				Keep it separate in your head.
+				<mark>A <abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr> encoder's job ends at layer three.</mark>
+			</p>
+		</section>
+	</section>
+	<section>
+		<h1>Major Type by Major Type</h1>
+		<p>
+			CBOR has eight major types.
+			Here is what <abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr> does to each one.
+		</p>
+		<section>
+			<h1>Major Types 0 and 1 — Integers</h1>
+			<p>
+				<strong>Kept, with one restriction:</strong> shortest form only.
+			</p>
+			<p>
+				Both the unsigned type (0) and the negative type (1) survive intact, across their full CBOR range — <code>-2<sup>64</sup></code> through <code>2<sup>64</sup>−1</code>.
+			</p>
+			<figure>
+				<pre>
+  01                            1          ← legal
+  1801                          1          ← ILLEGAL, one byte too long
+  190001                        1          ← ILLEGAL
+  1a00000001                    1          ← ILLEGAL
+  1b0000000000000001            1          ← ILLEGAL
+
+  20                            −1         ← legal
+  3800                          −1         ← ILLEGAL
+			</pre>
+			</figure>
+			<p>
+				Those illegal forms are not hypothetical — every one of them is a case in the DASL test suite, and three widely used libraries accept all twenty of them.
+				More on that below.
+			</p>
+			<p>
+				Note that <strong>ATProto</strong> narrows this further, to a <em>signed</em> 64-bit range.
+				That is an ATProto rule, not a <abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr> one.
+			</p>
+		</section>
+		<section>
+			<h1>Major Type 2 — Byte Strings</h1>
+			<p>
+				<strong>Kept.</strong> Definite length only, shortest length encoding only.
+			</p>
+			<p>
+				Byte strings are where <abbr title="Concise Binary Object Representation">CBOR</abbr> beats JSON outright: raw bytes, no base64, no expansion.
+			</p>
+			<p>
+				They also carry the one surviving tag's payload — a <abbr title="Content IDentifier">CID</abbr> inside tag 42 is a byte string.
+			</p>
+		</section>
+		<section>
+			<h1>Major Type 3 — Text Strings</h1>
+			<p>
+				<strong>Kept.</strong> Definite length only, shortest length encoding only, and valid UTF-8.
+			</p>
+			<p>
+				That last one is a <em>validity</em> requirement inherited from CBOR, not something <abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr> invented — but since CBOR makes checking optional and DRISL does not, in practice it becomes your problem.
+			</p>
+			<figure>
+				<pre>
+  62 c3 28      text string, 2 bytes: c3 28
+
+  0xc3 starts a two-byte UTF-8 sequence, so the next byte
+  must be in the range 0x80–0xbf.  0x28 is "(" — it is not.
+
+  well-formed:  yes
+  valid:        NO
+			</pre>
+			</figure>
+			<p>
+				One thing <abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr> does <em>not</em> require: Unicode normalisation.
+			</p>
+			<p>
+				The character <q>é</q> can be written as one code point (U+00E9) or as two (<q>e</q> plus U+0301, a combining acute accent).
+				Those are different byte sequences, and they are <em>both legal DRISL</em>, and they have different digests.
+			</p>
+			<figure>
+				<pre>
+  62 c3 a9      "é"   — one code point, NFC
+  63 65 cc 81   "é"   — two code points, NFD
+
+  both valid DRISL.  different bytes.  different digests.
+			</pre>
+			</figure>
+			<p>
+				A competing profile, <strong>dCBOR</strong>, <em>does</em> require NFC normalisation.
+				<abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr> does not, and neither does DAG-CBOR.
+			</p>
+			<p>
+				<mark>So determinism in <abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr> is determinism of <em>encoding</em>, not of <em>text</em>.</mark>
+				Two strings that look identical on screen can legitimately produce two different <abbr title="Content IDentifier">CID</abbr>s.
+				If that matters to your application, normalise before you encode — DRISL will not do it for you.
+			</p>
+		</section>
+		<section>
+			<h1>Major Type 4 — Arrays</h1>
+			<p>
+				<strong>Kept.</strong> Definite length only, shortest count encoding only.
+			</p>
+			<p>
+				Order is meaningful in an array, so there is nothing to sort and nothing to decide.
+				Arrays are the easy one.
+			</p>
+		</section>
+		<section>
+			<h1>Major Type 5 — Maps</h1>
+			<p>
+				<strong>Kept, and heavily restricted.</strong> This is where most of DRISL's rules land.
+			</p>
+			<ul>
+				<li>Definite length only, shortest count encoding only.</li>
+				<li>Keys must be <strong>text strings</strong> — not integers, not byte strings, not arrays.</li>
+				<li>Keys must be <strong>sorted</strong>, by the bytes of the encoded key.</li>
+				<li>Keys must be <strong>unique</strong>.</li>
+			</ul>
+			<p>
+				Here is a correctly encoded map, straight out of the test suite:
+			</p>
+			<figure>
+				<pre>
+  a3 6161 01 6162 02 626161 03
+
+  a3        map, 3 pairs
+  61 61     text(1) "a"    01    1
+  61 62     text(1) "b"    02    2
+  62 61 61  text(2) "aa"   03    3
+
+  →  {"a": 1, "b": 2, "aa": 3}
+			</pre>
+			</figure>
+			<p>
+				Look at that order once more.
+				<mark><code>"aa"</code> comes <em>last</em>, after <code>"b"</code>.</mark>
+			</p>
+			<p>
+				Because the keys sort by their encoded bytes, and the encoded byte of a one-character key (<code>0x61</code>) is lower than the encoded byte of a two-character key (<code>0x62</code>) — regardless of what characters follow.
+			</p>
+			<p>
+				The test suite's own description of this case puts it neatly: <q>a map with string keys, sorted by their bytes, which also sorts them by length in CBOR.</q>
+			</p>
+			<p>
+				See <a href="../map-key-ordering/">Map Key Ordering</a> for why those two phrasings mean the same thing.
+			</p>
+		</section>
+		<section>
+			<h1>Major Type 6 — Tags</h1>
+			<p>
+				<strong>Almost entirely removed.</strong>
+			</p>
+			<p>
+				<abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr> permits exactly one tag — <strong>42</strong>, holding a <abbr title="Content IDentifier">CID</abbr> — and requires that it be written in the shortest form, which is the two bytes <code>d8 2a</code>.
+			</p>
+			<p>
+				Everything else goes:
+			</p>
+			<figure>
+				<pre>
+  d8 20 …                       tag 32, a URI                  ← ILLEGAL
+  c0 …                          tag 0, a timestamp string      ← ILLEGAL
+  c2 49 010000000000000000      tag 2, the bignum 2^64         ← ILLEGAL
+  d9 d9f7 00                    tag 55799, self-described CBOR ← ILLEGAL
+  d9 002a …                     tag 42, written the long way   ← ILLEGAL
+			</pre>
+			</figure>
+			<p>
+				That last one deserves a second look, because it is the subtle one.
+			</p>
+			<p>
+				<code>d9 002a</code> <em>is</em> tag 42. It decodes to tag 42. But it spends three bytes saying what <code>d8 2a</code> says in two, and Rule 1 forbids that.
+				The test suite has it as a case of its own: <q>a longer than necessary CBOR representation of the CID tag is used, which is invalid in dag-cbor.</q>
+			</p>
+			<p>
+				The bignum case is worth dwelling on too, because it shows <em>why</em> the tags had to go.
+			</p>
+			<p>
+				Tag 2 means <q>unsigned bignum</q>, and its payload is a byte string holding the digits.
+				Which means the number 1 could be written as <code>01</code> (a plain integer) <em>or</em> as <code>c2 41 01</code> (a bignum holding one byte).
+				Two spellings, one number.
+			</p>
+			<p>
+				<mark>Every tag you allow is another way to say something you could already say.</mark>
+				Allowing one tag and banning the rest is not brutality. It is the only cheap way to close the hole.
+			</p>
+		</section>
+		<section>
+			<h1>Major Type 7 — Simple Values and Floats</h1>
+			<p>
+				<strong>Mostly removed.</strong> Major type 7 is a grab bag, and DRISL keeps four things out of it.
+			</p>
+			<figure>
+				<table>
+					<thead>
+						<tr><th>Byte</th><th>Is</th><th>DRISL</th></tr>
+					</thead>
+					<tbody>
+						<tr><td><code>f4</code></td><td><code>false</code></td><td>allowed</td></tr>
+						<tr><td><code>f5</code></td><td><code>true</code></td><td>allowed</td></tr>
+						<tr><td><code>f6</code></td><td><code>null</code></td><td>allowed</td></tr>
+						<tr><td><code>f7</code></td><td><code>undefined</code></td><td><strong>banned</strong></td></tr>
+						<tr><td><code>e0</code>–<code>f3</code></td><td>unassigned simple values</td><td><strong>banned</strong></td></tr>
+						<tr><td><code>f8</code> xx</td><td>simple values 32–255</td><td><strong>banned</strong></td></tr>
+						<tr><td><code>f9</code></td><td>half-precision float</td><td><strong>banned</strong></td></tr>
+						<tr><td><code>fa</code></td><td>single-precision float</td><td><strong>banned</strong></td></tr>
+						<tr><td><code>fb</code></td><td>double-precision float</td><td>allowed, with exceptions</td></tr>
+						<tr><td><code>ff</code></td><td>break</td><td><strong>banned</strong></td></tr>
+					</tbody>
+				</table>
+			</figure>
+			<p>
+				So of the 256 simple values CBOR reserves space for, <abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr> keeps three.
+			</p>
+			<p>
+				And floats, where they are permitted at all, must be <code>fb</code> — never <code>f9</code>, never <code>fa</code> — and must not be one of these:
+			</p>
+			<figure>
+				<pre>
+  f9 7c00                       Infinity                ← ILLEGAL
+  fa 7f800000                   Infinity, 32-bit        ← ILLEGAL
+  fb 7ff0000000000000           Infinity, 64-bit        ← ILLEGAL
+  f9 fc00                       −Infinity               ← ILLEGAL
+  f9 7e00                       NaN                     ← ILLEGAL
+  f9 7e01                       NaN with a payload      ← ILLEGAL
+  f9 7d00                       signalling NaN          ← ILLEGAL
+  fb 8000000000000000           −0.0                    ← ILLEGAL
+			</pre>
+			</figure>
+			<p>
+				Note that each non-finite value has <em>three</em> illegal spellings — 16-, 32- and 64-bit — and the test suite tests all three of each.
+			</p>
+			<p>
+				And remember that <strong>ATProto bans floats outright</strong>, so if ATProto is your target, the only part of this table you need is the three bytes <code>f4</code>, <code>f5</code>, <code>f6</code>.
+			</p>
+			<p>
+				See <a href="../why-no-floats/">Why <abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr> Is Nervous About Floats</a>.
+			</p>
+		</section>
+	</section>
+	<section>
+		<h1>Every Byte a <abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr> Item Can Start With</h1>
+		<p>
+			Put all of that together and you can enumerate it exhaustively, because there are only 256 possible first bytes.
+		</p>
+		<p>
+			Here is the whole map.
+		</p>
+		<figure>
+			<table>
+				<thead>
+					<tr><th>First byte</th><th>Is</th></tr>
+				</thead>
+				<tbody>
+					<tr><td><code>0x00</code>–<code>0x1b</code></td><td>unsigned integer</td></tr>
+					<tr><td><code>0x20</code>–<code>0x3b</code></td><td>negative integer</td></tr>
+					<tr><td><code>0x40</code>–<code>0x5b</code></td><td>byte string</td></tr>
+					<tr><td><code>0x60</code>–<code>0x7b</code></td><td>text string</td></tr>
+					<tr><td><code>0x80</code>–<code>0x9b</code></td><td>array</td></tr>
+					<tr><td><code>0xa0</code>–<code>0xbb</code></td><td>map</td></tr>
+					<tr><td><code>0xd8 0x2a</code></td><td>tag 42 — a link. The <em>only</em> legal tag.</td></tr>
+					<tr><td><code>0xf4</code> <code>0xf5</code> <code>0xf6</code></td><td><code>false</code>, <code>true</code>, <code>null</code></td></tr>
+					<tr><td><code>0xfb</code></td><td>double-precision float <em>(not in ATProto)</em></td></tr>
+				</tbody>
+			</table>
+		</figure>
+		<p>
+			And everything that is left over:
+		</p>
+		<figure>
+			<table>
+				<thead>
+					<tr><th>First byte</th><th>Why not</th></tr>
+				</thead>
+				<tbody>
+					<tr><td><code>0x1c</code>–<code>0x1e</code>, and the same three in every other major type</td><td>reserved — not well-formed CBOR at all</td></tr>
+					<tr><td><code>0x1f</code>, <code>0x3f</code>, <code>0xdf</code></td><td>not well-formed (types 0, 1 and 6 cannot be indefinite)</td></tr>
+					<tr><td><code>0x5f</code> <code>0x7f</code> <code>0x9f</code> <code>0xbf</code></td><td>indefinite length — banned by <abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr></td></tr>
+					<tr><td><code>0xc0</code>–<code>0xdb</code> <em>except</em> <code>0xd8 0x2a</code></td><td>a tag other than 42</td></tr>
+					<tr><td><code>0xe0</code>–<code>0xf3</code></td><td>unassigned simple values</td></tr>
+					<tr><td><code>0xf7</code></td><td><code>undefined</code></td></tr>
+					<tr><td><code>0xf8</code></td><td>one-byte simple value</td></tr>
+					<tr><td><code>0xf9</code> <code>0xfa</code></td><td>half- and single-precision floats</td></tr>
+					<tr><td><code>0xff</code></td><td>break</td></tr>
+				</tbody>
+			</table>
+		</figure>
+		<p>
+			Which is a useful thing to notice about the shape of the format:
+		</p>
+		<p>
+			<mark>Within each major type, the legal first bytes run in one unbroken block from <code>…0</code> to <code>…b</code>, and everything from <code>…c</code> to <code>…f</code> is gone.</mark>
+		</p>
+		<p>
+			The low nibble <code>c</code>, <code>d</code>, <code>e</code> are CBOR's reserved values, and <code>f</code> is the indefinite-length marker.
+			DRISL bans the last of those, and CBOR itself bans the first three.
+			So the pattern repeats, cleanly, six times.
+		</p>
+		<p>
+			That is worth knowing because it makes a validator's first check trivial: <em>mask off the low nibble and reject anything above <code>0x0b</code></em>, for every major type except 6 and 7.
+		</p>
+	</section>
+	<section>
+		<h1>Writing <abbr title="Concise Binary Object Representation">CBOR</abbr> in Text</h1>
+		<p>
+			RFC 8949 defines a text notation for CBOR, called <strong>diagnostic notation</strong>, and you will see it in specifications and bug reports.
+		</p>
+		<p>
+			Two things to know about it before you use it.
+		</p>
+		<p>
+			It is <em>not</em> a format.
+			RFC 8949 is emphatic: <q>All actual interchange always happens in the binary format</q>, and <q>Note that this truly is a diagnostic format; it is not meant to be parsed.</q>
+		</p>
+		<p>
+			And it is <em>lossy</em> in exactly the way that matters here.
+			<mark>Diagnostic notation cannot express the difference between legal and illegal DRISL.</mark>
+			Both <code>01</code> and <code>1801</code> write as <code>1</code>.
+		</p>
+		<p>
+			With that said, it is JSON-shaped and easy to read:
+		</p>
+		<figure>
+			<table>
+				<thead>
+					<tr><th>Written</th><th>Means</th></tr>
+				</thead>
+				<tbody>
+					<tr><td><code>1</code>, <code>-1</code>, <code>1.5</code></td><td>numbers, as in JSON</td></tr>
+					<tr><td><code>"hello"</code></td><td>a text string</td></tr>
+					<tr><td><code>h'12345678'</code></td><td>a byte string, in hex</td></tr>
+					<tr><td><code>[1, 2, 3]</code></td><td>an array</td></tr>
+					<tr><td><code>{"a": 1}</code></td><td>a map — but any item may be a key, unlike JSON</td></tr>
+					<tr><td><code>42(h'00015512…')</code></td><td>a tag: the number, then the content in parentheses</td></tr>
+					<tr><td><code>false</code>, <code>true</code>, <code>null</code>, <code>undefined</code></td><td>the four defined simple values</td></tr>
+					<tr><td><code>simple(42)</code></td><td>an unassigned simple value</td></tr>
+					<tr><td><code>Infinity</code>, <code>-Infinity</code>, <code>NaN</code></td><td>the non-finite floats</td></tr>
+					<tr><td><code>[_ 1, 2]</code></td><td>an <em>indefinite-length</em> array — the leading underscore</td></tr>
+					<tr><td><code>1.5_1</code></td><td>a half-precision float; <code>_3</code> is double</td></tr>
+				</tbody>
+			</table>
+		</figure>
+		<p>
+			The underscore forms are handy for a DRISL discussion, because <em>everything with an underscore in it is illegal DRISL</em>.
+			If you see <code>[_</code> or <code>_1</code> in a diagnostic dump, you are looking at something DRISL would reject.
+		</p>
+		<p>
+			So our worked record from the main article reads:
+		</p>
+		<figure>
+			<pre>
+{"text": "Hello world!", "$type": "app.bsky.feed.post",
+ "langs": ["en"], "createdAt": "2026-12-11T00:00:00.000Z"}
+			</pre>
+		</figure>
+		<p>
+			Which — note — looks exactly like JSON, and so completely hides the one thing that makes it DRISL: the key order.
+		</p>
+		<p>
+			Use diagnostic notation to talk about <em>what</em> a document says.
+			Use hex to talk about whether it is correct.
+		</p>
+	</section>
+	<section>
+		<h1>A Field Guide to Invalid <abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr></h1>
+		<p>
+			There is a test suite for all of this — <a href="https://hyphacoop.github.io/dasl-testing/">hyphacoop.github.io/dasl-testing</a> — and it is the most useful artifact in the whole DASL ecosystem.
+		</p>
+		<p>
+			It is a table.
+			Down the side, test cases, each one a short hex string.
+			Across the top, eleven real implementations.
+			In the cells, PASS, FAIL or SKIP.
+		</p>
+		<p>
+			Each case is one of three kinds:
+		</p>
+		<figure>
+			<table>
+				<thead>
+					<tr><th>Kind</th><th>Means</th></tr>
+				</thead>
+				<tbody>
+					<tr><td><code>roundtrip</code></td><td><q>Good input can be decoded and re-encoded, unchanged</q></td></tr>
+					<tr><td><code>invalid_in</code></td><td><q>An error should be raised when decoding this</q></td></tr>
+					<tr><td><code>invalid_out</code></td><td><q>An error should be raised when encoding this</q></td></tr>
+				</tbody>
+			</table>
+		</figure>
+		<p>
+			That three-way split is itself worth absorbing.
+			<mark>A rule can be broken on the way in or on the way out, and they are different bugs.</mark>
+			A library that refuses to <em>emit</em> a NaN but happily <em>accepts</em> one has only solved half the problem — it will still compute a digest over somebody else's bad bytes.
+		</p>
+		<p>
+			One caveat before the cases.
+			The suite tags its cases <code>dag-cbor</code>, <code>rfc8949</code>, <code>dCBOR</code> and <code>CBOR-Core</code> rather than <code>drisl</code> — the rule sets are tracked separately because they disagree with each other.
+			The <code>dag-cbor</code>-tagged cases are the DRISL ones.
+			The suite also says of itself that it <q>exists to survey the landscape of existing implementations</q>, and that <q>it's not expected that all tests would pass for a compliant library.</q>
+			It is a survey, not a certification.
+		</p>
+		<p>
+			What follows is a selection, grouped by the rule each one breaks.
+			Every byte sequence below is from the suite.
+		</p>
+		<section>
+			<h1>Not the Shortest Form</h1>
+			<figure>
+				<pre>
+  1801                          the integer 1, one byte too long
+  190001                        the integer 1, two bytes too long
+  1a00000001                    …four
+  1b0000000000000001            …eight
+
+  3800                          the integer −1, padded
+  5800                          an empty byte string, padded
+  7800                          an empty text string, padded
+  9800                          an empty array, padded
+  b801616100                    a one-pair map, padded
+			</pre>
+			</figure>
+			<p>
+				The suite tests the padded form of <em>every</em> length field, in every major type, at all four widths.
+				Every one of them decodes perfectly. Not one of them is legal.
+			</p>
+			<p>
+				For contrast, the legal minimal forms: <code>01</code>, <code>20</code>, <code>40</code>, <code>60</code>, <code>80</code>, <code>a1616100</code>.
+			</p>
+		</section>
+		<section>
+			<h1>Indefinite Lengths</h1>
+			<figure>
+				<pre>
+  9fff          an indefinite array that immediately ends
+  bfff          an indefinite map that immediately ends
+  5fff          an indefinite byte string that immediately ends
+  7fff          an indefinite text string that immediately ends
+			</pre>
+			</figure>
+			<p>
+				Four bytes each, and all four are the empty collection — which is the point.
+				These are not malformed or truncated.
+				They are complete, correct, unambiguous CBOR for <code>[]</code>, <code>{}</code>, <code>h''</code> and <code>""</code>.
+			</p>
+			<p>
+				DRISL rejects them anyway, because <code>80</code>, <code>a0</code>, <code>40</code> and <code>60</code> already say those things, and two spellings is one too many.
+			</p>
+		</section>
+		<section>
+			<h1>Map Keys</h1>
+			<figure>
+				<pre>
+  a10000                        {0: 0}        — an integer key
+  a2616201616100                {"b":1,"a":0} — out of order
+  a2616100616101                {"a":0,"a":1} — duplicate keys
+			</pre>
+			</figure>
+			<p>
+				The first is tested twice — once as <code>invalid_in</code> and once as <code>invalid_out</code> — because a library can fail it in either direction.
+			</p>
+			<p>
+				The duplicate-key case carries four tags in the suite: <code>basic</code>, <code>dag-cbor</code> and <code>dCBOR</code>, with the description <q>a map with duplicate string keys which is invalid by the CBOR spec.</q>
+				Note <em>basic</em> — this one is not a DRISL rule at all. It is broken under plain CBOR.
+			</p>
+		</section>
+		<section>
+			<h1>Tags</h1>
+			<figure>
+				<pre>
+  d8207368747470733a2f2f6578616d706c652e636f6d
+                                tag 32: "https://example.com"
+
+  c07819323032352d30352d32365431363a31383a31372d30343a3030
+                                tag 0: an RFC 3339 timestamp
+
+  d9d9f700                      tag 55799: self-described CBOR
+
+  c249010000000000000000        tag 2: the bignum 2^64
+  c24101                        tag 2: the bignum 1
+			</pre>
+			</figure>
+			<p>
+				All illegal.
+				The timestamp is tested as <code>invalid_out</code> specifically — <q>an object that would be encoded as a CBOR tag (a datetime in this case) should be rejected by dag-cbor encoders</q> — which is the case that catches a language where dates serialise automatically.
+			</p>
+			<p>
+				<strong>If your language has a <code>Date</code> type and your CBOR library knows about it, that is a bug waiting to happen.</strong>
+				It will quietly emit a tag 0, and your document will be invalid, and everything will still appear to work until a digest disagrees.
+			</p>
+			<p>
+				And note <code>c24101</code> — the bignum holding the value 1. Its description: <q>a bignum with a value in the valid range is still banned.</q>
+				Being representable is not the test. The <em>spelling</em> is the test.
+			</p>
+		</section>
+		<section>
+			<h1>Tag 42 Specifically</h1>
+			<p>
+				The CID cases are the most detailed group in the suite, because a CID has five things inside it that can each be wrong.
+			</p>
+			<figure>
+				<pre>
+  d82a5825 00 01 55 12 20 5891…be03      ✓ valid
+
+  d9002a5825 00 01 55 12 20 5891…        ✗ tag written the long way
+  d82a4100                               ✗ tag 42 over a single zero byte
+  d82a5824 01 5512205891…                ✗ missing the leading 0x00
+  d82a5823 00 12 20 22ad…                ✗ a CIDv0
+  d82a5825 00 01 70 1220 e982…           ✗ codec 0x70 (dag-pb), not 0x55 or 0x71
+  d82a5819 00 01 55 11 14 f572…          ✗ hash 0x11 (SHA-1)
+  d82a5824 00 01 55 12 20 5891…be        ✗ says 32 bytes, supplies 31
+  d82a450001551200                       ✗ hash length zero
+			</pre>
+			</figure>
+			<p>
+				Decoding the valid one by hand, byte by byte:
+			</p>
+			<figure>
+				<pre>
+  d8 2a     tag 42
+  58 25     byte string, 0x25 = 37 bytes
+     00     the multibase identity prefix
+     01     CID version 1
+     55     codec: raw
+     12     hash function: SHA-256
+     20     digest length: 0x20 = 32 bytes
+     5891b5b5…be03                        32 bytes of digest
+
+  1 + 4 + 32 = 37.  The length checks out.
+  As text: bafkreicysg23kiwv34eg2d7qweipxwosdo2py4ldv42nbauguluen5v6am
+			</pre>
+			</figure>
+			<p>
+				Notice how many of those failures are <em>inside</em> the byte string — invisible to CBOR itself.
+				A tag 42 wrapped around 37 arbitrary bytes is perfectly good CBOR.
+				Checking that those 37 bytes are a well-formed DASL CID is a second job, and it is one that several libraries skip.
+			</p>
+			<p>
+				More at <a href="../tag-42/">Tag 42</a>.
+			</p>
+		</section>
+		<section>
+			<h1>Simple Values and Floats</h1>
+			<figure>
+				<pre>
+  e0                            an unassigned simple value
+  f7                            undefined
+  f93e00                        1.5 as a half-precision float
+  f97e00  fb7ff8000000000000    NaN, short and long
+  f97d00                        a signalling NaN
+  f97e01                        a NaN with a payload
+  f97c00  fa7f800000  fb7ff0000000000000      Infinity, three ways
+  f9fc00  faff800000  fbfff0000000000000      −Infinity, three ways
+  fb8000000000000000            −0.0
+			</pre>
+			</figure>
+			<p>
+				And two cases that must <em>not</em> be rejected, which are just as instructive:
+			</p>
+			<figure>
+				<pre>
+  fb0000000000000000            0.0    — must stay a float, not become an integer
+  fb0000000000000001            a subnormal — must not be flushed to zero
+			</pre>
+			</figure>
+			<p>
+				The subnormal case exists because some floating-point implementations quietly round the smallest numbers to zero.
+				Under DRISL that would silently change the data, and therefore the <em>digest</em>.
+			</p>
+		</section>
+		<section>
+			<h1>Two Documents Where One Was Expected</h1>
+			<figure>
+				<pre>
+  0000          two CBOR items: the integer 0, then the integer 0
+			</pre>
+			</figure>
+			<p>
+				Two bytes. Both valid. Together, invalid.
+			</p>
+			<p>
+				A DRISL document is <em>one</em> item, and this is two — which is Rule 9, in the smallest possible example.
+			</p>
+		</section>
+	</section>
+	<section>
+		<h1>What Implementations Actually Get Wrong</h1>
+		<p>
+			Now the uncomfortable part, and the reason the test suite is worth more than the specifications.
+		</p>
+		<p>
+			Eleven implementations are in the matrix: <strong>go-dasl</strong>, <strong>go-ipld-prime</strong>, <strong>go-ipld-cbor</strong>, <strong>js-dag-cbor</strong>, <strong>atcute</strong>, <strong>dag-cbrrr</strong>, <strong>python-libipld</strong>, <strong>n0_dasl</strong>, <strong>serde_ipld_dagcbor</strong>, <strong>libipld</strong> and <strong>java-dag-cbor</strong>.
+		</p>
+		<p>
+			<mark>None of them passes everything.</mark>
+		</p>
+		<p>
+			Three patterns are worth knowing about, because they tell you where to be careful.
+		</p>
+		<p>
+			<strong>Shortest-form checking is commonly absent.</strong>
+			Three of the eleven fail <em>every single one</em> of the padded-length cases — the integers, the strings, the byte strings, the arrays and the maps, at all four widths.
+			They will read <code>1801</code> as the number 1 without complaint.
+		</p>
+		<p>
+			<strong>Negative zero is almost universally missed.</strong>
+			On the <code>fb8000000000000000</code> case — reject <code>−0.0</code> on decode — nine of the eleven fail.
+			Only two catch it.
+		</p>
+		<p>
+			<strong>CID contents often go unchecked.</strong>
+			Many implementations pass the plain tag-42 cases and fail the ones where the bytes <em>inside</em> are wrong: a CIDv0, a dag-pb codec, a SHA-1 hash, a digest of the wrong length.
+			Which follows from how the layers are built — the CBOR library's job ends at <q>here is a tagged byte string</q>, and whether those bytes are a legal DASL CID is somebody else's problem. Often nobody's.
+		</p>
+		<p>
+			Draw the practical conclusion:
+		</p>
+		<p>
+			<mark>A library that reads your bytes is not telling you your bytes are right.</mark>
+			It is telling you it did not look.
+		</p>
+	</section>
+	<section>
+		<h1>So What Do You Actually Do</h1>
+		<p>
+			Four things, in order of how much grief they save.
+		</p>
+		<p>
+			<strong>One. Keep the bytes you were given.</strong>
+		</p>
+		<p>
+			If a record arrived from somewhere and you need to preserve its identity, store the original bytes alongside whatever you decoded them into.
+			Do not decode and re-encode and assume you will get the same thing back — with a lax library, you will not, and the <abbr title="Content IDentifier">CID</abbr> will change under you.
+		</p>
+		<p>
+			<strong>Two. Verify the digest yourself, once, at the boundary.</strong>
+		</p>
+		<p>
+			If you received a record and a <abbr title="Content IDentifier">CID</abbr>, hash the bytes and compare.
+			That single check catches every encoding fault at once, including ones nobody has thought to write a rule for.
+			It is also the only check that actually matters, since the <abbr title="Content IDentifier">CID</abbr> is what everything else is built on.
+		</p>
+		<p>
+			<strong>Three. Test against the suite, not against a decoder.</strong>
+		</p>
+		<p>
+			Round-tripping through your own library proves nothing, because your encoder's blind spots and your decoder's blind spots are the same blind spots.
+			The fixtures live in <code>fixtures/cbor/</code> in <a href="https://github.com/hyphacoop/dasl-testing">hyphacoop/dasl-testing</a>, as JSON files — <code>cid.json</code>, <code>floats.json</code>, <code>indefinite.json</code>, <code>map_keys.json</code>, <code>short_form.json</code>, <code>simple.json</code>, <code>tags.json</code>, <code>utf8.json</code>, <code>integer_range.json</code>, <code>concat.json</code>, <code>numeric_reduction.json</code>.
+		</p>
+		<p>
+			Each entry has a <code>type</code> (<code>roundtrip</code>, <code>invalid_in</code>, <code>invalid_out</code>), a <code>data</code> field of hex, a <code>name</code>, some <code>tags</code>, and a <code>desc</code>.
+			You can point your own encoder at them in an afternoon.
+		</p>
+		<p>
+			<strong>Four. Watch out for your language's helpfulness.</strong>
+		</p>
+		<p>
+			The failure that will actually catch you is not a misread specification.
+			It is your CBOR library doing something sensible that DRISL forbids:
+		</p>
+		<ul>
+			<li>serialising a <code>Date</code> as tag 0</li>
+			<li>serialising a big integer as a bignum, tag 2</li>
+			<li>choosing the shortest float, as RFC 8949 tells it to</li>
+			<li>sorting map keys with the standard string comparison</li>
+			<li>streaming a long array as indefinite-length</li>
+		</ul>
+		<p>
+			Every one of those is correct, thoughtful, standards-compliant behaviour.
+			<mark>Every one of them produces the wrong <em>digest</em>.</mark>
+		</p>
+	</section>
+	<section>
+		<h1>In Summary</h1>
+		<ol>
+			<li>
+				<q>Correct</q> has four levels — <strong>well-formed</strong>, <strong>valid</strong>, <strong>deterministic</strong>, <strong>expected</strong>. DRISL is the third. Each fails differently, and only the third fails <em>silently</em>.
+			</li>
+			<li>
+				Of CBOR's eight major types, DRISL keeps six whole, guts the seventh (tags: only 42 survives) and takes four things from the eighth (<code>false</code>, <code>true</code>, <code>null</code>, and the 64-bit float).
+			</li>
+			<li>
+				Within each major type the legal first bytes run <code>…0</code> to <code>…b</code> and stop. <code>…c</code> through <code>…e</code> are CBOR's reserved values; <code>…f</code> is indefinite length, which DRISL bans.
+			</li>
+			<li>
+				DRISL does <em>not</em> require Unicode normalisation. Two strings that look identical can legitimately have different <abbr title="Content IDentifier">CID</abbr>s.
+			</li>
+			<li>
+				Diagnostic notation cannot show you whether something is legal DRISL. Use hex for that.
+			</li>
+			<li>
+				No implementation passes the whole test suite. A decoder accepting your bytes means it did not look.
+			</li>
+			<li>
+				The check that matters is the <em>digest</em>. If it matches, everything upstream of it was right.
+			</li>
+		</ol>
+	</section>
+	<section>
+		<h1>See Also</h1>
+		<ul>
+			<li><a href="../"><abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr></a> — the main article</li>
+			<li><a href="/cbor/"><abbr title="Concise Binary Object Representation">CBOR</abbr></a> — CBOR on its own terms</li>
+			<li><a href="../map-key-ordering/">Map Key Ordering</a></li>
+			<li><a href="../tag-42/">Tag 42</a></li>
+			<li><a href="../why-no-floats/">Why <abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr> Is Nervous About Floats</a></li>
+			<li><a href="../rules/">The <abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr> Rules</a></li>
+		</ul>
+	</section>
+	<section>
+		<h1>Further Reading</h1>
+		<ul>
+			<li><a href="https://www.rfc-editor.org/rfc/rfc8949.html">RFC 8949</a> — CBOR itself (STD 94). Sections 1.2, 3.1, 5.3 and 5.6 for the well-formed / valid distinction; Section 8 for diagnostic notation.</li>
+			<li><a href="https://dasl.ing/drisl.html">DRISL</a> — the specification</li>
+			<li><a href="https://hyphacoop.github.io/dasl-testing/">DASL test suite</a> — the compliance matrix</li>
+			<li><a href="https://github.com/hyphacoop/dasl-testing">hyphacoop/dasl-testing</a> — the fixtures, in <code>fixtures/cbor/</code></li>
+			<li><a href="https://ipld.io/specs/codecs/dag-cbor/spec/">DAG-CBOR</a> — the older specification of the same format</li>
+		</ul>
+	</section>
+	<footer>
+		<include src="/open-social-web/author.html"></include>
+		<include src="../license.html"></include>
+	</footer>
+</article>
+</main>
+</body>
+</html>
