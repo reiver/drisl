@@ -45,7 +45,12 @@
 		By <q>deterministic</q> what is meant is that the same data always encodes to the exact same bytes — which is what makes it safe to hash, sign, and content-address.
 	</p>
 	<p>
-		<strong><abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr></strong> is the successor to <strong>DAG-CBOR</strong>, and shares its multicodec code — <code>0x71</code>.
+		<strong><abbr title="Deterministic Representation for Interoperable Structures and Links">DRISL</abbr></strong> is the successor to <strong>DAG-CBOR</strong>, and shares its <strong>multicodec</strong> code — <code>0x71</code>.
+	</p>
+	<p>
+		(A <strong>multicodec</strong> code is just a number that says <em>what format some bytes are in</em>.
+		There is a public table of them, maintained by the <strong>Multiformats</strong> project, and <code>0x71</code> is the entry for this one.
+		The number turns up again later, when we get to <em>links</em>.)
 	</p>
 	<p>
 		The name “DRISL” is an acronym, and stands for <strong>Deterministic Representation for Interoperable Structures &amp; Links</strong>.
@@ -1059,6 +1064,9 @@
 			</figure>
 			<p>
 				That third byte — the <strong>codec</strong> — is the one that varies.
+				It is the <strong>multicodec</strong> code mentioned at the very top of this article, doing the job it exists to do: saying what the bytes on the other end of this link actually are.
+			</p>
+			<p>
 				There are two legal values:
 			</p>
 			<figure>
